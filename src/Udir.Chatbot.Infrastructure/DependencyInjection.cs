@@ -1,6 +1,5 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using OllamaSharp;
 using Udir.Chatbot.Core;
 
@@ -21,6 +20,7 @@ public static class DependencyInjection
         services.AddSingleton<IPromptBuilder, PromptBuilder>();
         services.AddScoped<IRetriever, Retriever>();
         services.AddScoped<IChatService, ChatService>();
+
         return services;
     }
 

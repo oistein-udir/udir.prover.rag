@@ -1,4 +1,6 @@
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Udir.Chatbot.Core;
 
@@ -11,18 +13,29 @@ public sealed class QdrantVectorStore(HttpClient httpClient, IConfigurationAcces
     public async Task UpsertAsync(IReadOnlyList<DocumentChunk> chunks, IReadOnlyList<float[]> vectors, CancellationToken cancellationToken = default)
     {
         if (chunks.Count != vectors.Count)
+        {
             throw new ArgumentException("Each chunk must have a corresponding vector.");
+        }
+
         if (chunks.Count == 0)
+        {
             return;
+        }
 
         var firstVector = vectors[0];
         var collection = await httpClient.GetAsync($"/collections/{_collection}", cancellationToken);
+
         if (!collection.IsSuccessStatusCode)
         {
             var create = await httpClient.PutAsJsonAsync($"/collections/{_collection}", new
             {
-                vectors = new { size = firstVector.Length, distance = "Cosine" }
+                vectors = new
+                {
+                    size = firstVector.Length,
+                    distance = "Cosine"
+                }
             }, cancellationToken);
+
             create.EnsureSuccessStatusCode();
         }
 
@@ -42,37 +55,47 @@ public sealed class QdrantVectorStore(HttpClient httpClient, IConfigurationAcces
                 chunkIndex = chunk.Index
             }
         });
+
         var response = await httpClient.PutAsJsonAsync($"/collections/{_collection}/points?wait=true", new { points }, cancellationToken);
         response.EnsureSuccessStatusCode();
     }
 
     public async Task<IReadOnlyList<RetrievedChunk>> SearchAsync(float[] vector, int limit, CancellationToken cancellationToken = default)
     {
-        var response = await httpClient.PostAsJsonAsync($"/collections/{_collection}/points/search", new { vector, limit, with_payload = true }, cancellationToken);
+        var response = await httpClient.PostAsJsonAsync($"/collections/{_collection}/points/search", new
+        {
+            vector,
+            limit,
+            with_payload = true
+        }, cancellationToken);
+
         response.EnsureSuccessStatusCode();
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         var results = json.RootElement.GetProperty("result");
+
         return results.EnumerateArray().Select(point =>
         {
             var payload = point.GetProperty("payload");
-            var source = new SourceRef(
-                Read(payload, "sourceId") ?? "", Read(payload, "title") ?? "Source",
-                Read(payload, "url"), Read(payload, "path"), Read(payload, "language"), Read(payload, "type") ?? "document");
+
+            var source = new SourceRef(Read(payload, "sourceId") ?? "", Read(payload, "title") ?? "Source",
+                                       Read(payload, "url"), Read(payload, "path"), Read(payload, "language"), Read(payload, "type") ?? "document");
+
             var chunk = new DocumentChunk(point.GetProperty("id").ToString(), Read(payload, "text") ?? "", source,
-                payload.TryGetProperty("chunkIndex", out var index) ? index.GetInt32() : 0);
+                                          payload.TryGetProperty("chunkIndex", out var index) ? index.GetInt32() : 0);
+
             return new RetrievedChunk(chunk, point.GetProperty("score").GetSingle());
         }).ToArray();
     }
 
-    private static string? Read(JsonElement element, string property) =>
-        element.TryGetProperty(property, out var value) && value.ValueKind != JsonValueKind.Null ? value.GetString() : null;
+    private static string? Read(JsonElement element, string property) => element.TryGetProperty(property, out var value) && (value.ValueKind != JsonValueKind.Null) ? value.GetString() : null;
 }
 
 internal static class GuidUtility
 {
     public static Guid Create(string value)
     {
-        var bytes = System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(value));
+        var bytes = MD5.HashData(Encoding.UTF8.GetBytes(value));
+
         return new Guid(bytes);
     }
 }

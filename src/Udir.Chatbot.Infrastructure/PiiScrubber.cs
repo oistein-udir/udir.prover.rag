@@ -13,6 +13,7 @@ public sealed class PiiScrubber : IPiiScrubber
     {
         var scrubbed = Email.Replace(text, "[EMAIL]");
         scrubbed = NationalId.Replace(scrubbed, "[FODSELSNUMMER]");
+
         return Phone.Replace(scrubbed, "[PHONE]");
     }
 }

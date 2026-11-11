@@ -1,0 +1,34 @@
+﻿Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Udir.Chatbot.Core", "Udir.Chatbot.Core\Udir.Chatbot.Core.csproj", "{2B57B027-1B31-4EE1-9072-30E898D5B3AF}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Udir.Chatbot.Infrastructure", "Udir.Chatbot.Infrastructure\Udir.Chatbot.Infrastructure.csproj", "{D0B799B3-7580-4B93-8B27-FDA43FE0F23D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Udir.Chatbot.Api", "Udir.Chatbot.Api\Udir.Chatbot.Api.csproj", "{2C3CC67F-BA6A-47C4-BAF8-88B38E710377}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Udir.Chatbot.Ingestion", "Udir.Chatbot.Ingestion\Udir.Chatbot.Ingestion.csproj", "{477F6EB4-4497-4DB5-91C7-28080BE3539A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Udir.Chatbot.Tests", "Udir.Chatbot.Tests\Udir.Chatbot.Tests.csproj", "{F63514D4-0983-4DF5-9329-D7E5F02137D9}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "bruno", "bruno", "{9C6CABC8-61BE-4AFE-927E-8174AFA15262}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{2B57B027-1B31-4EE1-9072-30E898D5B3AF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2B57B027-1B31-4EE1-9072-30E898D5B3AF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D0B799B3-7580-4B93-8B27-FDA43FE0F23D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D0B799B3-7580-4B93-8B27-FDA43FE0F23D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2C3CC67F-BA6A-47C4-BAF8-88B38E710377}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2C3CC67F-BA6A-47C4-BAF8-88B38E710377}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{477F6EB4-4497-4DB5-91C7-28080BE3539A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{477F6EB4-4497-4DB5-91C7-28080BE3539A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F63514D4-0983-4DF5-9329-D7E5F02137D9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F63514D4-0983-4DF5-9329-D7E5F02137D9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+	EndGlobalSection
+EndGlobal

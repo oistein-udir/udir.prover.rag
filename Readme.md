@@ -16,10 +16,62 @@ All inference and embeddings run on self-hosted Ollama; there are no hosted LLM 
 ## Getting started
 
 1. Install .NET 10 SDK, Node.js/npm, Docker Compose, and Ollama-compatible model resources.
-2. From the repository root, run `docker compose up --build`. Pull the configured models in Ollama (`ollama pull llama3.1:8b` and `ollama pull bge-m3`).
+2. From the repository root, run `docker compose up --build`. The one-shot `ollama-init` service pulls the configured models (`bge-m3` and `llama3.1:8b`) into the `ollama` container before the API starts; the first run can take a while. To pull models manually, run `docker compose exec ollama ollama pull bge-m3` and `docker compose exec ollama ollama pull llama3.1:8b` (plain `ollama pull ...` only works for a host-installed Ollama). Override the models with the `OLLAMA_CHAT_MODEL` / `OLLAMA_EMBEDDING_MODEL` environment variables.
 3. Configure API JWT bearer authority/audience and the frontend `VITE_ENTRA_CLIENT_ID`, `VITE_ENTRA_AUTHORITY`, `VITE_API_SCOPE`, and `VITE_API_URL` values for your Entra application. The chat endpoint requires an authenticated bearer token.
-4. In `web/`, run `npm install` then `npm run dev`. Ingest trusted material with `dotnet run --project src/Udir.Chatbot.Ingestion -- --path ./approved-material` or supply `--urls https://www.udir.no/... --allowed-host udir.no`.
-5. Run `dotnet test src/Udir.Chatbot.sln` for the core tests.
+4. In `web/`, run `npm install` then `npm run dev`. To ingest trusted material, see [Ingestion](#ingestion). The chat cannot answer until ingestion has run successfully; until then it reports "Knowledge base not available" (code `vector_collection_missing`). Check `GET http://localhost:8080/health/ready` to confirm everything is in place.
+5. Run `dotnet test src/Udir.Chatbot.sln` for the core tests, and `npm test` in `web/` for the web tests (vitest; requires Node.js 22.12+).
+
+### Ingestion
+
+Run with `dotnet run --project src/Udir.Chatbot.Ingestion -- [options]`. At startup, Ingestion checks that Ollama is reachable and that the embedding model has been pulled. If the model is missing, it stops with an "Embedding model '...' not found" message. Pull the model as described above, or re-run with `--pull-missing` to pull it automatically. Ingestion exits with code 1 when this check fails (Ollama unreachable, invalid `--ollama` URL, or model missing / pull failed).
+
+Ingestion does not read the `OLLAMA_EMBEDDING_MODEL` environment variable. If you override `OLLAMA_EMBEDDING_MODEL` for Docker Compose, pass the same value to Ingestion with `--embedding-model`.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--path` | – | File or directory of approved material to ingest. |
+| `--urls` | – | Comma-separated seed URLs to crawl. |
+| `--allowed-host` | `udir.no` | Host (and subdomains) allowed when crawling `--urls`. |
+| `--ollama` | `http://localhost:11434` | Ollama base URL. |
+| `--chat-model` | `llama3.1:8b` | Chat model name. |
+| `--embedding-model` | `bge-m3` | Embedding model; must match the API's `Ollama:EmbeddingModel`. |
+| `--qdrant` | `http://localhost:6333` | Qdrant URL. |
+| `--collection` | `udir-praver` | Qdrant collection name. |
+| `--pull-missing` | off | Pull the embedding model if it is not present in Ollama. Accepts an optional value; `false`, `no`, `off` or `0` disable it. |
+
+## API and troubleshooting
+
+`POST /api/chat` takes `{ "message": "...", "language": "nb" | "nn" | "en" }` (`language` defaults to `nb`) and responds with a server-sent event stream: zero or more `token` events (each a JSON string), then a `sources` event (camelCase JSON array). If the answer fails after streaming has started, a final `error` event `{ status, code, title, detail }` is sent instead of `sources`.
+
+Errors before streaming starts are returned as `application/problem+json`. Upstream failures carry a `code` extension:
+
+| Code | Status | Meaning / fix |
+| --- | --- | --- |
+| `vector_collection_missing` | 503 | Qdrant collection missing. Run [Ingestion](#ingestion). |
+| `ollama_model_missing` | 503 | Model not pulled. Run `docker compose exec ollama ollama pull <model>`. |
+| `ollama_unreachable` / `qdrant_unreachable` | 503 | Start the service (e.g. `docker compose up -d ollama`) or check `Ollama:BaseUrl` / `Qdrant:Url`. |
+| `upstream_timeout` | 503 | Ollama or Qdrant did not respond in time. Try again shortly. |
+| `ollama_error` | 502 | Ollama returned an error. Check `Ollama:BaseUrl` and the Ollama logs. |
+| `qdrant_error` | 502 | Qdrant returned an error, e.g. a vector dimension mismatch after changing the embedding model. Delete the collection and re-ingest. |
+| `internal_error` | 500 | Unexpected error. Sent only as a stream `error` event; before streaming, it is a plain 500 problem without `code`. |
+| – | 400 | Blank `message` or malformed JSON. |
+| – | 429 | Rate limited (`RateLimit:PermitLimit` requests per minute, default 20). |
+
+`detail` contains operator diagnostics (URLs, model names, fix commands) only when `Errors:IncludeDiagnostics` is true, which is the default in Development; otherwise it is a generic message. The server logs always contain the full detail. The web app shows a localised message based on `code`, and in dev mode it also shows the server `detail`.
+
+`GET /health/ready` is anonymous and returns 200 when ready, otherwise 503, with `{ status, checks: [{ name, status, description? }] }` for the checks `ollama`, `chat-model`, `embedding-model`, `qdrant` and `collection`. `description` is included only when diagnostics are enabled. Results are cached for 5 seconds. `GET /health` is a liveness check only.
+
+At startup, the API logs a warning for each failing readiness check (see `docker compose logs api`); this never blocks startup.
+
+Quick diagnostics (works in PowerShell):
+
+```
+curl.exe http://localhost:8080/health/ready
+curl.exe http://localhost:6333/collections
+docker compose exec ollama ollama list
+```
+
+## Production
 
 For production, deploy the API and static frontend behind HTTPS, and keep Ollama and Qdrant private on a VNet. `infra/main.bicep` is an infrastructure sketch; GPU-backed Ollama may require a private GPU VM if regional Container Apps GPU capacity is unavailable. Configure Qdrant persistent storage and private networking for the chosen hosting environment.
 

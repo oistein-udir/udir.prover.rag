@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+**/node_modules/
+**/.vs/
+**/.vscode/
+**/.idea/
+**/*.user
+.git/
+web/dist/

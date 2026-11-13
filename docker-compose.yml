@@ -1,3 +1,6 @@
+x-ollama-models: &ollama-models
+  OLLAMA_CHAT_MODEL: &ollama-chat-model ${OLLAMA_CHAT_MODEL:-llama3.1:8b}
+  OLLAMA_EMBEDDING_MODEL: &ollama-embedding-model ${OLLAMA_EMBEDDING_MODEL:-bge-m3}
 services:
   qdrant:
     image: qdrant/qdrant:latest
@@ -11,6 +14,29 @@ services:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
+    healthcheck:
+      # The ollama image has no curl/wget; `ollama list` succeeds once the server answers.
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+  ollama-init:
+    # One-shot job: pulls any missing chat/embedding models into the shared ollama service, then exits.
+    # Models already present are skipped, so the API can start offline once they have been pulled.
+    image: ollama/ollama:latest
+    environment:
+      <<: *ollama-models
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        for M in "$$OLLAMA_EMBEDDING_MODEL" "$$OLLAMA_CHAT_MODEL"; do
+        ollama show "$$M" >/dev/null 2>&1 || ollama pull "$$M" || exit 1;
+        done
+    depends_on:
+      ollama:
+        condition: service_healthy
   api:
     build:
       context: .
@@ -20,12 +46,18 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Ollama__BaseUrl: http://ollama:11434
+      Ollama__ChatModel: *ollama-chat-model
+      Ollama__EmbeddingModel: *ollama-embedding-model
       Qdrant__Url: http://qdrant:6333
       Authentication__JwtBearer__Authority: ${OIDC_AUTHORITY:-}
       Authentication__JwtBearer__Audience: ${OIDC_AUDIENCE:-}
     depends_on:
-      - qdrant
-      - ollama
+      qdrant:
+        condition: service_started
+      ollama:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
 volumes:
   qdrant_data:
   ollama_data:

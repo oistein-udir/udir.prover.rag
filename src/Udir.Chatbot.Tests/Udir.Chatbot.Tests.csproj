@@ -6,9 +6,12 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Udir.Chatbot.Api/Udir.Chatbot.Api.csproj" />
     <ProjectReference Include="../Udir.Chatbot.Core/Udir.Chatbot.Core.csproj" />
     <ProjectReference Include="../Udir.Chatbot.Infrastructure/Udir.Chatbot.Infrastructure.csproj" />
-    <Compile Include="../Udir.Chatbot.Api/AuthConfigurationGuard.cs" Link="AuthConfigurationGuard.cs" />
+    <Compile Include="../Udir.Chatbot.Ingestion/Helpers/Args.cs" Link="Ingestion/Args.cs" />
+    <Compile Include="../Udir.Chatbot.Ingestion/Helpers/OllamaModelGuard.cs" Link="Ingestion/OllamaModelGuard.cs" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio">

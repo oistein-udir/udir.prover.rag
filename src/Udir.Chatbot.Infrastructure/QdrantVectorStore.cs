@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -8,7 +9,10 @@ namespace Udir.Chatbot.Infrastructure;
 
 public sealed class QdrantVectorStore(HttpClient httpClient, IConfigurationAccessor configuration) : IVectorStore
 {
+    private const int MaxErrorBodyLength = 500;
     private readonly string _collection = configuration.Collection;
+
+    private string StoreUrl => httpClient.BaseAddress?.ToString().TrimEnd('/') ?? "(unknown URL)";
 
     public async Task UpsertAsync(IReadOnlyList<DocumentChunk> chunks, IReadOnlyList<float[]> vectors, CancellationToken cancellationToken = default)
     {
@@ -62,14 +66,19 @@ public sealed class QdrantVectorStore(HttpClient httpClient, IConfigurationAcces
 
     public async Task<IReadOnlyList<RetrievedChunk>> SearchAsync(float[] vector, int limit, CancellationToken cancellationToken = default)
     {
-        var response = await httpClient.PostAsJsonAsync($"/collections/{_collection}/points/search", new
+        using var response = await httpClient.PostAsJsonAsync($"/collections/{_collection}/points/search", new
         {
             vector,
             limit,
             with_payload = true
         }, cancellationToken);
 
-        response.EnsureSuccessStatusCode();
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            throw new VectorCollectionNotFoundException(_collection, StoreUrl);
+        }
+
+        await EnsureSuccessAsync(response, "search", cancellationToken);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         var results = json.RootElement.GetProperty("result");
 
@@ -85,6 +94,44 @@ public sealed class QdrantVectorStore(HttpClient httpClient, IConfigurationAcces
 
             return new RetrievedChunk(chunk, point.GetProperty("score").GetSingle());
         }).ToArray();
+    }
+
+    public async Task<bool> CollectionExistsAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await httpClient.GetAsync($"/collections/{_collection}", cancellationToken);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+
+        await EnsureSuccessAsync(response, "collection lookup", cancellationToken);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Like <see cref="HttpResponseMessage.EnsureSuccessStatusCode"/>, but includes Qdrant's error body
+    /// (e.g. a vector dimension mismatch) in the exception message.
+    /// </summary>
+    private async Task EnsureSuccessAsync(HttpResponseMessage response, string operation, CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+
+        if (body.Length > MaxErrorBodyLength)
+        {
+            body = $"{body[..MaxErrorBodyLength]}...";
+        }
+
+        throw new HttpRequestException(
+            $"Qdrant {operation} in collection '{_collection}' failed with {(int)response.StatusCode} ({response.ReasonPhrase}): {body}",
+            inner: null,
+            response.StatusCode);
     }
 
     private static string? Read(JsonElement element, string property) => element.TryGetProperty(property, out var value) && (value.ValueKind != JsonValueKind.Null) ? value.GetString() : null;

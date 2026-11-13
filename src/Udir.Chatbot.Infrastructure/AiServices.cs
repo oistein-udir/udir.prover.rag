@@ -8,9 +8,25 @@ public sealed class Retriever(IEmbeddingGenerator<string, Embedding<float>> embe
 {
     public async Task<IReadOnlyList<RetrievedChunk>> RetrieveAsync(string query, CancellationToken cancellationToken = default)
     {
-        var result = await embeddings.GenerateAsync([query], cancellationToken: cancellationToken);
+        GeneratedEmbeddings<Embedding<float>> queryEmbedding;
 
-        return await vectorStore.SearchAsync(result[0].Vector.ToArray(), limit: 5, cancellationToken);
+        try
+        {
+            queryEmbedding = await embeddings.GenerateAsync([query], cancellationToken: cancellationToken);
+        }
+        catch (Exception ex) when (UpstreamErrorClassifier.ShouldWrap(ex, cancellationToken))
+        {
+            throw new UpstreamDependencyException(UpstreamDependency.OllamaEmbedding, ex);
+        }
+
+        try
+        {
+            return await vectorStore.SearchAsync(queryEmbedding[0].Vector.ToArray(), limit: 5, cancellationToken);
+        }
+        catch (Exception ex) when (UpstreamErrorClassifier.ShouldWrap(ex, cancellationToken))
+        {
+            throw new UpstreamDependencyException(UpstreamDependency.Qdrant, ex);
+        }
     }
 }
 
@@ -25,12 +41,30 @@ public sealed class ChatService(IChatClient chatClient, IRetriever retriever, IP
         LastSources = context.Select(item => item.Chunk.Source).DistinctBy(source => source.Id).ToArray();
         var prompt = promptBuilder.Build(safeInput, context, request.Language);
 
-        await foreach (var update in chatClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.System, prompt)], cancellationToken: cancellationToken))
+        var updates = chatClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.System, prompt)], cancellationToken: cancellationToken);
+        await using var enumerator = updates.GetAsyncEnumerator(cancellationToken);
+
+        // C# does not allow yield inside a try block with a catch clause, so failures are wrapped in MoveNextOrWrapAsync.
+        while (await MoveNextOrWrapAsync(enumerator, cancellationToken))
         {
-            if (!string.IsNullOrEmpty(update.Text))
+            var text = enumerator.Current.Text;
+
+            if (!string.IsNullOrEmpty(text))
             {
-                yield return update.Text;
+                yield return text;
             }
+        }
+    }
+
+    private static async Task<bool> MoveNextOrWrapAsync(IAsyncEnumerator<ChatResponseUpdate> enumerator, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await enumerator.MoveNextAsync();
+        }
+        catch (Exception ex) when (UpstreamErrorClassifier.ShouldWrap(ex, cancellationToken))
+        {
+            throw new UpstreamDependencyException(UpstreamDependency.OllamaChat, ex);
         }
     }
 }

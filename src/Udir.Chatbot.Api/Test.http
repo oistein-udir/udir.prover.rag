@@ -1,9 +1,14 @@
-﻿### GET health
+### GET health
 GET http://localhost:8080/health
+
+### GET readiness (Ollama models and Qdrant collection)
+GET http://localhost:8080/health/ready
 
 ### POST chat
 POST http://localhost:8080/api/chat
+Content-Type: application/json
+Accept: */*
 
 {
-    Message: "Når starter NP?"
+    "Message": "Når starter NP?"
 }

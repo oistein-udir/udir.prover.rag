@@ -1,9 +1,6 @@
 using System.Security.Cryptography;
-using Microsoft.AspNetCore.Http;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Udir.Chatbot.Ingestion.Data;
-using Udir.Chatbot.Ingestion.Helpers;
 
 namespace Udir.Chatbot.Ingestion.Services;
 
@@ -12,20 +9,17 @@ public sealed class IngestionJobService(
     IngestionDbContext db,
     IngestionQueue queue,
     IOptions<IngestionSettings> options,
-    IWebHostEnvironment environment
-)
+    IWebHostEnvironment environment)
 {
     private static readonly string[] SupportedExtensions = [".pdf", ".eml", ".txt", ".md"];
 
     private readonly IngestionSettings _settings = options.Value;
 
-    public static bool IsSupportedFile(string fileName) =>
-        SupportedExtensions.Contains(Path.GetExtension(fileName), StringComparer.OrdinalIgnoreCase);
+    public static bool IsSupportedFile(string fileName) => SupportedExtensions.Contains(Path.GetExtension(fileName), StringComparer.OrdinalIgnoreCase);
 
-    public string ResolveHost(string? allowedHost) =>
-        string.IsNullOrWhiteSpace(allowedHost) ? _settings.AllowedHost : allowedHost.Trim();
+    public string ResolveHost(string? allowedHost) => string.IsNullOrWhiteSpace(allowedHost) ? _settings.AllowedHost : allowedHost.Trim();
 
-    public IReadOnlyList<string> ValidateUrls(IReadOnlyList<string> urls, string allowedHost)
+    public static IReadOnlyList<string> ValidateUrls(IReadOnlyList<string> urls, string allowedHost)
     {
         var errors = new List<string>();
 
@@ -61,7 +55,7 @@ public sealed class IngestionJobService(
                 Source = url,
                 AllowedHost = allowedHost,
                 Status = IngestionJobStatus.Queued,
-                QueuedAt = DateTimeOffset.UtcNow,
+                QueuedAt = DateTimeOffset.UtcNow
             })
             .ToList();
 
@@ -77,12 +71,15 @@ public sealed class IngestionJobService(
         var storedPath = Path.Combine(directory, $"{Guid.NewGuid():N}{Path.GetExtension(file.FileName).ToLowerInvariant()}");
 
         await using (var target = File.Create(storedPath))
-        await using (var source = file.OpenReadStream())
         {
-            await source.CopyToAsync(target, cancellationToken);
+            await using (var source = file.OpenReadStream())
+            {
+                await source.CopyToAsync(target, cancellationToken);
+            }
         }
 
         string sha256;
+
         await using (var stored = File.OpenRead(storedPath))
         {
             sha256 = Convert.ToHexString(await SHA256.HashDataAsync(stored, cancellationToken)).ToLowerInvariant();
@@ -97,7 +94,7 @@ public sealed class IngestionJobService(
             ContentType = file.ContentType,
             Sha256 = sha256,
             Status = IngestionJobStatus.Queued,
-            QueuedAt = DateTimeOffset.UtcNow,
+            QueuedAt = DateTimeOffset.UtcNow
         };
 
         return (await SaveAndEnqueueAsync([job]))[0];
@@ -123,7 +120,7 @@ public sealed class IngestionJobService(
             Sha256 = source.Sha256,
             AllowedHost = source.AllowedHost,
             Status = IngestionJobStatus.Queued,
-            QueuedAt = DateTimeOffset.UtcNow,
+            QueuedAt = DateTimeOffset.UtcNow
         };
 
         return (await SaveAndEnqueueAsync([job]))[0];
@@ -142,6 +139,5 @@ public sealed class IngestionJobService(
         return jobs;
     }
 
-    private string ResolvePath(string path) =>
-        Path.IsPathRooted(path) ? path : Path.Combine(environment.ContentRootPath, path);
+    private string ResolvePath(string path) => Path.IsPathRooted(path) ? path : Path.Combine(environment.ContentRootPath, path);
 }

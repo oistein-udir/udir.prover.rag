@@ -1,7 +1,7 @@
 namespace Udir.Chatbot.Ingestion.Helpers;
 
 /// <summary>
-/// Command-line keys and default values understood by the ingestion tool.
+///     Command-line keys and default values understood by the ingestion tool.
 /// </summary>
 internal static class IngestionOptions
 {

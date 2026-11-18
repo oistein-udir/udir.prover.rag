@@ -38,7 +38,7 @@ public sealed class IndexModel(IngestionJobService jobs, IOptions<IngestionSetti
         }
         else
         {
-            foreach (var error in jobs.ValidateUrls(urls, AllowedHost))
+            foreach (var error in IngestionJobService.ValidateUrls(urls, AllowedHost))
             {
                 ModelState.AddModelError(nameof(Urls), error);
             }
@@ -52,6 +52,7 @@ public sealed class IndexModel(IngestionJobService jobs, IOptions<IngestionSetti
         var created = await jobs.QueueUrlJobsAsync(urls, AllowedHost);
 
         Message = $"Queued {created.Count} URL job(s).";
+
         return RedirectToPage();
     }
 
@@ -87,6 +88,7 @@ public sealed class IndexModel(IngestionJobService jobs, IOptions<IngestionSetti
         }
 
         Message = $"Queued {files.Count} file job(s).";
+
         return RedirectToPage();
     }
 

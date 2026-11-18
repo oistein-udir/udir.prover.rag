@@ -7,8 +7,7 @@ namespace Udir.Chatbot.Ingestion.Services;
 public sealed class IngestionWorker(
     IServiceScopeFactory scopes,
     IngestionQueue queue,
-    ILogger<IngestionWorker> logger
-) : BackgroundService
+    ILogger<IngestionWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -46,7 +45,7 @@ public sealed class IngestionWorker(
             queue.Enqueue(id);
         }
 
-        logger.LogInformation("Queued {Count} pending ingestion job(s) at startup.", pendingIds.Count);
+        logger.LogInformation("Queued {Count} pending ingestion job(s) at startup", pendingIds.Count);
     }
 
     private async Task ProcessJobAsync(int jobId, CancellationToken stoppingToken)
@@ -58,7 +57,7 @@ public sealed class IngestionWorker(
         var job = await db.Jobs.FindAsync([jobId], stoppingToken);
 
         // Skips duplicates (e.g. a job queued again at startup while already running).
-        if (job is null || job.Status != IngestionJobStatus.Queued)
+        if (job is null || (job.Status != IngestionJobStatus.Queued))
         {
             return;
         }
@@ -86,11 +85,12 @@ public sealed class IngestionWorker(
             job.Status = IngestionJobStatus.Queued;
             job.StartedAt = null;
             await db.SaveChangesAsync(CancellationToken.None);
+
             throw;
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Ingestion job {JobId} failed.", job.Id);
+            logger.LogError(ex, "Ingestion job {JobId} failed", job.Id);
             job.Status = IngestionJobStatus.Failed;
             job.ErrorMessage = ex.Message;
         }

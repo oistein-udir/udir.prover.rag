@@ -3,7 +3,7 @@ namespace Udir.Chatbot.Ingestion.Data;
 public enum IngestionSourceType
 {
     Url,
-    File,
+    File
 }
 
 public enum IngestionJobStatus
@@ -11,7 +11,7 @@ public enum IngestionJobStatus
     Queued,
     Running,
     Succeeded,
-    Failed,
+    Failed
 }
 
 public sealed class IngestionJob

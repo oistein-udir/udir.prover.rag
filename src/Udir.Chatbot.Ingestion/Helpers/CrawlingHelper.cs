@@ -10,12 +10,10 @@ public static partial class CrawlingHelper
 {
     private static readonly HttpClient Client = new();
 
-    public static async Task<IReadOnlyList<IngestDocument>> CrawlAsync(
-        IEnumerable<string> seedUrls,
-        string allowedHost,
-        bool toplevelOnly = false,
-        int maxPages = 250
-    )
+    public static async Task<IReadOnlyList<IngestDocument>> CrawlAsync(IEnumerable<string> seedUrls,
+                                                                       string allowedHost,
+                                                                       bool toplevelOnly = false,
+                                                                       int maxPages = 250)
     {
         var queue = new Queue<Uri>(seedUrls.Select(url => new Uri(url)));
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -44,37 +42,27 @@ public static partial class CrawlingHelper
 
                 var title = MyRegex1().Match(html).Groups[1].Value;
 
-                var text = WebUtility.HtmlDecode(
-                    MyRegex2().Replace(MyRegex3().Replace(html, " "), " ")
-                );
+                var text = WebUtility.HtmlDecode(MyRegex2().Replace(MyRegex3().Replace(html, " "), " "));
 
-                documents.Add(
-                    new IngestDocument(
-                        text,
-                        string.IsNullOrWhiteSpace(title) ? uri.Host : title.Trim(),
-                        uri.AbsoluteUri,
-                        Path: null,
-                        "nb",
-                        "web"
-                    )
-                );
+                documents.Add(new IngestDocument(text,
+                                                 string.IsNullOrWhiteSpace(title) ? uri.Host : title.Trim(),
+                                                 uri.AbsoluteUri,
+                                                 Path: null,
+                                                 "nb",
+                                                 "web"));
 
                 if (!toplevelOnly)
                 {
                     foreach (Match link in MyRegex().Matches(html))
                     {
                         if (
-                            !Uri.TryCreate(
-                                uri,
-                                WebUtility.HtmlDecode(link.Groups[1].Value),
-                                out var next
-                            )
+                            !Uri.TryCreate(uri,
+                                           WebUtility.HtmlDecode(link.Groups[1].Value),
+                                           out var next)
                             || (
                                 !next.Host.Equals(allowedHost, StringComparison.OrdinalIgnoreCase)
-                                && !next.Host.EndsWith(
-                                    "." + allowedHost,
-                                    StringComparison.OrdinalIgnoreCase
-                                )
+                                && !next.Host.EndsWith("." + allowedHost,
+                                                       StringComparison.OrdinalIgnoreCase)
                             )
                         )
                         {
@@ -96,10 +84,8 @@ public static partial class CrawlingHelper
         return documents;
     }
 
-    public static async Task<IReadOnlyList<IngestDocument>> ReadFilesAsync(
-        string path,
-        IPiiScrubber scrubber
-    )
+    public static async Task<IReadOnlyList<IngestDocument>> ReadFilesAsync(string path,
+                                                                           IPiiScrubber scrubber)
     {
         var files = Directory.Exists(path)
             ? Directory.GetFiles(path, "*", SearchOption.AllDirectories)
@@ -139,7 +125,7 @@ public static partial class CrawlingHelper
                 }
 
                 case ".txt"
-                or ".md":
+                    or ".md":
                     text = await File.ReadAllTextAsync(file);
                     type = extension[1..];
 
@@ -149,16 +135,12 @@ public static partial class CrawlingHelper
                     continue;
             }
 
-            documents.Add(
-                new IngestDocument(
-                    scrubber.Scrub(text),
-                    Path.GetFileNameWithoutExtension(file),
-                    Url: null,
-                    Path.GetFullPath(file),
-                    Language: null,
-                    type
-                )
-            );
+            documents.Add(new IngestDocument(scrubber.Scrub(text),
+                                             Path.GetFileNameWithoutExtension(file),
+                                             Url: null,
+                                             Path.GetFullPath(file),
+                                             Language: null,
+                                             type));
         }
 
         return documents;
@@ -167,21 +149,17 @@ public static partial class CrawlingHelper
     [GeneratedRegex("href=[\"']([^\"'#]+)[\"']", RegexOptions.IgnoreCase, "nb-NO")]
     private static partial Regex MyRegex();
 
-    [GeneratedRegex(
-        @"<title[^>]*>(.*?)</title>",
-        RegexOptions.IgnoreCase | RegexOptions.Singleline,
-        "nb-NO"
-    )]
+    [GeneratedRegex(@"<title[^>]*>(.*?)</title>",
+                    RegexOptions.IgnoreCase | RegexOptions.Singleline,
+                    "nb-NO")]
     private static partial Regex MyRegex1();
 
     [GeneratedRegex("<[^>]+>")]
     private static partial Regex MyRegex2();
 
-    [GeneratedRegex(
-        @"<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>",
-        RegexOptions.IgnoreCase | RegexOptions.Singleline,
-        "nb-NO"
-    )]
+    [GeneratedRegex(@"<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>",
+                    RegexOptions.IgnoreCase | RegexOptions.Singleline,
+                    "nb-NO")]
     private static partial Regex MyRegex3();
 
     [GeneratedRegex(@"(?im)^--\s*$[\s\S]*$", RegexOptions.None, "nb-NO")]

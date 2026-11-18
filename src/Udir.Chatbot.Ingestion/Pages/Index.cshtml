@@ -17,11 +17,12 @@
                 <form method="post" asp-page-handler="Urls">
                     <div class="mb-3">
                         <label asp-for="Urls" class="form-label">URLs (one per line)</label>
-                        <textarea asp-for="Urls" class="form-control" rows="5" placeholder="https://www.udir.no/eksamen-og-prover/prover/nasjonale-prover/"></textarea>
+                        <textarea asp-for="Urls" class="form-control" rows="5"
+                                  placeholder="https://www.udir.no/eksamen-og-prover/prover/nasjonale-prover/"></textarea>
                     </div>
                     <div class="mb-3">
                         <label asp-for="AllowedHost" class="form-label">Allowed host</label>
-                        <input asp-for="AllowedHost" class="form-control" />
+                        <input asp-for="AllowedHost" class="form-control"/>
                         <div class="form-text">The host and its subdomains that may be crawled.</div>
                     </div>
                     <div asp-validation-summary="All" class="text-danger mb-3"></div>
@@ -37,8 +38,11 @@
                 <form method="post" enctype="multipart/form-data" asp-page-handler="Upload">
                     <div class="mb-3">
                         <label class="form-label" for="uploads">Files (.pdf, .eml, .txt, .md)</label>
-                        <input id="uploads" class="form-control" type="file" name="Uploads" multiple accept=".pdf,.eml,.txt,.md" />
-                        <div class="form-text">Up to @Model.MaxUploadMegabytes MB per request. Each file becomes its own job.</div>
+                        <input id="uploads" class="form-control" type="file" name="Uploads" multiple
+                               accept=".pdf,.eml,.txt,.md"/>
+                        <div class="form-text">Up to @Model.MaxUploadMegabytes MB per request. Each file becomes its own
+                            job.
+                        </div>
                     </div>
                     <div class="mb-3">
                         <span asp-validation-for="Uploads" class="text-danger"></span>
@@ -58,28 +62,30 @@
     <div class="table-responsive">
         <table class="table table-hover table-sm align-middle mb-0">
             <thead>
-                <tr>
-                    <th>ID</th>
-                    <th>Type</th>
-                    <th>Source</th>
-                    <th>Stored file</th>
-                    <th>Size (bytes)</th>
-                    <th>Content type</th>
-                    <th>SHA-256</th>
-                    <th>Allowed host</th>
-                    <th>Status</th>
-                    <th>Queued</th>
-                    <th>Started</th>
-                    <th>Completed</th>
-                    <th>Duration</th>
-                    <th>Pages / files</th>
-                    <th>Chunks</th>
-                    <th>Error</th>
-                    <th></th>
-                </tr>
+            <tr>
+                <th>ID</th>
+                <th>Type</th>
+                <th>Source</th>
+                <th>Stored file</th>
+                <th>Size (bytes)</th>
+                <th>Content type</th>
+                <th>SHA-256</th>
+                <th>Allowed host</th>
+                <th>Status</th>
+                <th>Queued</th>
+                <th>Started</th>
+                <th>Completed</th>
+                <th>Duration</th>
+                <th>Pages / files</th>
+                <th>Chunks</th>
+                <th>Error</th>
+                <th></th>
+            </tr>
             </thead>
             <tbody id="jobs-body">
-                <tr><td colspan="17" class="text-center text-muted">Loading…</td></tr>
+            <tr>
+                <td colspan="17" class="text-center text-muted">Loading…</td>
+            </tr>
             </tbody>
         </table>
     </div>
@@ -153,7 +159,7 @@
                 $.ajax({
                     url: '?handler=Rerun&id=' + encodeURIComponent(id),
                     method: 'POST',
-                    headers: { RequestVerificationToken: token }
+                    headers: {RequestVerificationToken: token}
                 }).always(refresh);
             });
 

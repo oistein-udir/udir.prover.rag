@@ -1,21 +1,22 @@
 <!DOCTYPE html>
 <html lang="nb">
 <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
     <title>@ViewData["Title"] - Udir Prøver ingestion</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootswatch@5.3.3/dist/darkly/bootstrap.min.css" crossorigin="anonymous" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootswatch@5.3.3/dist/darkly/bootstrap.min.css"
+          crossorigin="anonymous"/>
 </head>
 <body>
-    <nav class="navbar navbar-expand bg-body-tertiary mb-4">
-        <div class="container">
-            <a class="navbar-brand" href="/">Udir Prøver ingestion</a>
-        </div>
-    </nav>
-    <main class="container pb-5">
-        @RenderBody()
-    </main>
-    <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js" crossorigin="anonymous"></script>
-    @await RenderSectionAsync("Scripts", required: false)
+<nav class="navbar navbar-expand bg-body-tertiary mb-4">
+    <div class="container">
+        <a class="navbar-brand" href="/">Udir Prøver ingestion</a>
+    </div>
+</nav>
+<main class="container pb-5">
+    @RenderBody()
+</main>
+<script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js" crossorigin="anonymous"></script>
+@await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

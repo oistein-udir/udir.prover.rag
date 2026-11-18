@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using Udir.Chatbot.Core;
@@ -15,8 +14,7 @@ public sealed class IngestionService(
     IPiiScrubber scrubber,
     IEmbeddingGenerator<string, Embedding<float>> embeddings,
     IVectorStore vectorStore,
-    ILogger<IngestionService> logger
-)
+    ILogger<IngestionService> logger)
 {
     private readonly IngestionSettings _settings = options.Value;
 
@@ -29,12 +27,10 @@ public sealed class IngestionService(
 
         if (job.SourceType == IngestionSourceType.Url)
         {
-            documents = await CrawlingHelper.CrawlAsync(
-                [job.Source],
-                job.AllowedHost ?? _settings.AllowedHost,
-                toplevelOnly: !_settings.FollowLinks,
-                maxPages: _settings.MaxPages
-            );
+            documents = await CrawlingHelper.CrawlAsync([job.Source],
+                                                        job.AllowedHost ?? _settings.AllowedHost,
+                                                        !_settings.FollowLinks,
+                                                        _settings.MaxPages);
 
             if (documents.Count == 0)
             {
@@ -44,9 +40,11 @@ public sealed class IngestionService(
         else
         {
             // Stored files carry unique names; use the original file name as the document title.
-            documents = (await CrawlingHelper.ReadFilesAsync(job.StoredFilePath!, scrubber))
+            documents =
+            [
+                .. (await CrawlingHelper.ReadFilesAsync(job.StoredFilePath!, scrubber))
                 .Select(document => document with { Title = job.Source })
-                .ToList();
+            ];
 
             if (documents.Count == 0)
             {
@@ -59,14 +57,12 @@ public sealed class IngestionService(
 
         foreach (var document in documents)
         {
-            var source = new SourceRef(
-                document.Path ?? document.Url ?? document.Title,
-                document.Title,
-                document.Url,
-                document.Path,
-                document.Language,
-                document.Type
-            );
+            var source = new SourceRef(document.Path ?? document.Url ?? document.Title,
+                                       document.Title,
+                                       document.Url,
+                                       document.Path,
+                                       document.Language,
+                                       document.Type);
 
             var parts = chunker.Chunk(document.Text);
 
@@ -76,11 +72,9 @@ public sealed class IngestionService(
 
             var vectors = await embeddings.GenerateAsync(parts, cancellationToken: cancellationToken);
 
-            await vectorStore.UpsertAsync(
-                chunks,
-                vectors.Select(vector => vector.Vector.ToArray()).ToArray(),
-                cancellationToken
-            );
+            await vectorStore.UpsertAsync(chunks,
+                                          [.. vectors.Select(vector => vector.Vector.ToArray())],
+                                          cancellationToken);
 
             documentCount++;
             chunkCount += chunks.Length;
@@ -97,15 +91,13 @@ public sealed class IngestionService(
         var error = new StringWriter();
 
         if (
-            !await OllamaModelGuard.EnsureEmbeddingModelAvailableAsync(
-                ollamaUrl,
-                embeddingModel,
-                _settings.PullMissing,
-                new HttpClientHandler(),
-                TextWriter.Null,
-                error,
-                cancellationToken
-            )
+            !await OllamaModelGuard.EnsureEmbeddingModelAvailableAsync(ollamaUrl,
+                                                                       embeddingModel,
+                                                                       _settings.PullMissing,
+                                                                       new HttpClientHandler(),
+                                                                       TextWriter.Null,
+                                                                       error,
+                                                                       cancellationToken)
         )
         {
             throw new InvalidOperationException(error.ToString().Trim());

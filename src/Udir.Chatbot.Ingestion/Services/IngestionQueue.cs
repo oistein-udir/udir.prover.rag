@@ -9,6 +9,5 @@ public sealed class IngestionQueue
 
     public void Enqueue(int jobId) => _channel.Writer.TryWrite(jobId);
 
-    public IAsyncEnumerable<int> ReadAllAsync(CancellationToken cancellationToken) =>
-        _channel.Reader.ReadAllAsync(cancellationToken);
+    public IAsyncEnumerable<int> ReadAllAsync(CancellationToken cancellationToken) => _channel.Reader.ReadAllAsync(cancellationToken);
 }

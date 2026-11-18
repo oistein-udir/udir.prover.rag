@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Udir.Chatbot.Infrastructure;
@@ -11,27 +10,27 @@ using Udir.Chatbot.Ingestion.Services;
 var builder = WebApplication.CreateBuilder(args);
 var configuration = builder.Configuration;
 
-var maxUploadBytes = configuration.GetValue("Ingestion:MaxUploadMegabytes", 100L) * 1024 * 1024;
+var maxUploadBytes = configuration.GetValue("Ingestion:MaxUploadMegabytes", defaultValue: 100L) * 1024 * 1024;
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = maxUploadBytes);
 builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = maxUploadBytes);
 
-var sqlite = new SqliteConnectionStringBuilder(
-    configuration.GetConnectionString("Ingestion") ?? "Data Source=data/ingestion.db"
-);
+var sqlite = new SqliteConnectionStringBuilder(configuration.GetConnectionString("Ingestion") ?? "Data Source=data/ingestion.db");
+
 if (!Path.IsPathRooted(sqlite.DataSource))
 {
     sqlite.DataSource = Path.Combine(builder.Environment.ContentRootPath, sqlite.DataSource);
 }
+
 Directory.CreateDirectory(Path.GetDirectoryName(sqlite.DataSource)!);
 builder.Services.AddDbContext<IngestionDbContext>(options => options.UseSqlite(sqlite.ConnectionString));
 
 builder.Services.Configure<IngestionSettings>(configuration.GetSection(IngestionSettings.SectionName));
-builder.Services.AddChatbotInfrastructure(
-    configuration["Ollama:BaseUrl"] ?? IngestionOptions.Defaults.Ollama,
-    configuration["Ollama:ChatModel"] ?? IngestionOptions.Defaults.ChatModel,
-    configuration["Ollama:EmbeddingModel"] ?? IngestionOptions.Defaults.EmbeddingModel,
-    configuration["Qdrant:Url"] ?? IngestionOptions.Defaults.Qdrant,
-    configuration["Qdrant:Collection"] ?? IngestionOptions.Defaults.Collection);
+
+builder.Services.AddChatbotInfrastructure(configuration["Ollama:BaseUrl"] ?? IngestionOptions.Defaults.Ollama,
+                                          configuration["Ollama:ChatModel"] ?? IngestionOptions.Defaults.ChatModel,
+                                          configuration["Ollama:EmbeddingModel"] ?? IngestionOptions.Defaults.EmbeddingModel,
+                                          configuration["Qdrant:Url"] ?? IngestionOptions.Defaults.Qdrant,
+                                          configuration["Qdrant:Collection"] ?? IngestionOptions.Defaults.Collection);
 
 builder.Services.AddRazorPages();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -50,7 +49,7 @@ using (var scope = app.Services.CreateScope())
 app.MapRazorPages();
 
 app.MapGet("/api/jobs", async (IngestionDbContext db, CancellationToken cancellationToken) =>
-    await db.Jobs.AsNoTracking().OrderByDescending(job => job.Id).Take(200).ToListAsync(cancellationToken));
+               await db.Jobs.AsNoTracking().OrderByDescending(job => job.Id).Take(200).ToListAsync(cancellationToken));
 
 app.MapPost("/api/jobs", async (CreateUrlJobsRequest request, IngestionJobService jobs) =>
 {
@@ -59,7 +58,7 @@ app.MapPost("/api/jobs", async (CreateUrlJobsRequest request, IngestionJobServic
 
     var errors = urls.Count == 0
         ? new List<string> { "At least one URL is required." }
-        : jobs.ValidateUrls(urls, allowedHost);
+        : IngestionJobService.ValidateUrls(urls, allowedHost);
 
     if (errors.Count > 0)
     {

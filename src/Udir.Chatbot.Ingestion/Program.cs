@@ -1,88 +1,76 @@
-using Microsoft.Extensions.AI;
-using Microsoft.Extensions.DependencyInjection;
-using Udir.Chatbot.Core;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Udir.Chatbot.Infrastructure;
+using Udir.Chatbot.Ingestion.Data;
 using Udir.Chatbot.Ingestion.Helpers;
+using Udir.Chatbot.Ingestion.Services;
 
-var argsMap = Args.Parse(args);
-var chunker = new TextChunker();
-var scrubber = new PiiScrubber();
-var services = new ServiceCollection();
+var builder = WebApplication.CreateBuilder(args);
+var configuration = builder.Configuration;
 
-var ollamaUrl = argsMap.GetValueOrDefault(IngestionOptions.Keys.Ollama, IngestionOptions.Defaults.Ollama);
-var embeddingModel = argsMap.GetValueOrDefault(
-    IngestionOptions.Keys.EmbeddingModel,
-    IngestionOptions.Defaults.EmbeddingModel
+var maxUploadBytes = configuration.GetValue("Ingestion:MaxUploadMegabytes", 100L) * 1024 * 1024;
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = maxUploadBytes);
+builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = maxUploadBytes);
+
+var sqlite = new SqliteConnectionStringBuilder(
+    configuration.GetConnectionString("Ingestion") ?? "Data Source=data/ingestion.db"
 );
-
-if (
-    !await OllamaModelGuard.EnsureEmbeddingModelAvailableAsync(
-        ollamaUrl,
-        embeddingModel,
-        argsMap.IsFlagSet(IngestionOptions.Keys.PullMissing)
-    )
-)
+if (!Path.IsPathRooted(sqlite.DataSource))
 {
-    return 1;
+    sqlite.DataSource = Path.Combine(builder.Environment.ContentRootPath, sqlite.DataSource);
+}
+Directory.CreateDirectory(Path.GetDirectoryName(sqlite.DataSource)!);
+builder.Services.AddDbContext<IngestionDbContext>(options => options.UseSqlite(sqlite.ConnectionString));
+
+builder.Services.Configure<IngestionSettings>(configuration.GetSection(IngestionSettings.SectionName));
+builder.Services.AddChatbotInfrastructure(
+    configuration["Ollama:BaseUrl"] ?? IngestionOptions.Defaults.Ollama,
+    configuration["Ollama:ChatModel"] ?? IngestionOptions.Defaults.ChatModel,
+    configuration["Ollama:EmbeddingModel"] ?? IngestionOptions.Defaults.EmbeddingModel,
+    configuration["Qdrant:Url"] ?? IngestionOptions.Defaults.Qdrant,
+    configuration["Qdrant:Collection"] ?? IngestionOptions.Defaults.Collection);
+
+builder.Services.AddRazorPages();
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddSingleton<IngestionQueue>();
+builder.Services.AddScoped<IngestionService>();
+builder.Services.AddScoped<IngestionJobService>();
+builder.Services.AddHostedService<IngestionWorker>();
+
+var app = builder.Build();
+
+using (var scope = app.Services.CreateScope())
+{
+    scope.ServiceProvider.GetRequiredService<IngestionDbContext>().Database.EnsureCreated();
 }
 
-services.AddChatbotInfrastructure(
-    ollamaUrl,
-    argsMap.GetValueOrDefault(IngestionOptions.Keys.ChatModel, IngestionOptions.Defaults.ChatModel),
-    embeddingModel,
-    argsMap.GetValueOrDefault(IngestionOptions.Keys.Qdrant, IngestionOptions.Defaults.Qdrant),
-    argsMap.GetValueOrDefault(IngestionOptions.Keys.Collection, IngestionOptions.Defaults.Collection)
-);
+app.MapRazorPages();
 
-await using var provider = services.BuildServiceProvider();
+app.MapGet("/api/jobs", async (IngestionDbContext db, CancellationToken cancellationToken) =>
+    await db.Jobs.AsNoTracking().OrderByDescending(job => job.Id).Take(200).ToListAsync(cancellationToken));
 
-var vectorStore = provider.GetRequiredService<IVectorStore>();
-
-var embeddings = provider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>();
-
-var documents = new List<IngestDocument>();
-
-if (argsMap.TryGetValue(IngestionOptions.Keys.Urls, out var seeds))
+app.MapPost("/api/jobs", async (CreateUrlJobsRequest request, IngestionJobService jobs) =>
 {
-    documents.AddRange(
-        await CrawlingHelper.CrawlAsync(
-            seeds.Split(separator: ',', StringSplitOptions.RemoveEmptyEntries),
-            argsMap.GetValueOrDefault(IngestionOptions.Keys.AllowedHost, IngestionOptions.Defaults.AllowedHost),
-            toplevelOnly: true
-        )
-    );
-}
+    var urls = (request.Urls ?? []).Select(url => url.Trim()).Where(url => url.Length > 0).ToList();
+    var allowedHost = jobs.ResolveHost(request.AllowedHost);
 
-if (argsMap.TryGetValue(IngestionOptions.Keys.Path, out var path))
-{
-    documents.AddRange(await CrawlingHelper.ReadFilesAsync(path, scrubber));
-}
+    var errors = urls.Count == 0
+        ? new List<string> { "At least one URL is required." }
+        : jobs.ValidateUrls(urls, allowedHost);
 
-foreach (var document in documents)
-{
-    var source = new SourceRef(
-        document.Path ?? document.Url ?? document.Title,
-        document.Title,
-        document.Url,
-        document.Path,
-        document.Language,
-        document.Type
-    );
+    if (errors.Count > 0)
+    {
+        return Results.BadRequest(new { errors });
+    }
 
-    var parts = chunker.Chunk(document.Text);
+    var created = await jobs.QueueUrlJobsAsync(urls, allowedHost);
 
-    var chunks = parts
-        .Select((text, index) => new DocumentChunk($"{source.Id}:{index}", text, source, index))
-        .ToArray();
+    return Results.Accepted("/api/jobs", new { jobIds = created.Select(job => job.Id) });
+});
 
-    var vectors = await embeddings.GenerateAsync(parts);
+app.Run();
 
-    await vectorStore.UpsertAsync(
-        chunks,
-        vectors.Select(vector => vector.Vector.ToArray()).ToArray()
-    );
-
-    Console.WriteLine($"Ingested {chunks.Length} chunks from {document.Title}");
-}
-
-return 0;
+internal sealed record CreateUrlJobsRequest(string[]? Urls, string? AllowedHost);

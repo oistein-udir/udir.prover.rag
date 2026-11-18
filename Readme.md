@@ -23,21 +23,26 @@ All inference and embeddings run on self-hosted Ollama; there are no hosted LLM 
 
 ### Ingestion
 
-Run with `dotnet run --project src/Udir.Chatbot.Ingestion -- [options]`. At startup, Ingestion checks that Ollama is reachable and that the embedding model has been pulled. If the model is missing, it stops with an "Embedding model '...' not found" message. Pull the model as described above, or re-run with `--pull-missing` to pull it automatically. Ingestion exits with code 1 when this check fails (Ollama unreachable, invalid `--ollama` URL, or model missing / pull failed).
+Ingestion is an ASP.NET Core Razor Pages app. Run it with `dotnet run --project src/Udir.Chatbot.Ingestion` (UI at `http://localhost:5000` unless you pass `-- --urls http://localhost:8081`), or with `docker compose up ingestion` (UI at `http://localhost:8081`). Its settings live in `src/Udir.Chatbot.Ingestion/appsettings.json`; `Ollama:*` and `Qdrant:*` match the API.
 
-Ingestion does not read the `OLLAMA_EMBEDDING_MODEL` environment variable. If you override `OLLAMA_EMBEDDING_MODEL` for Docker Compose, pass the same value to Ingestion with `--embedding-model`.
+- **Crawl URLs:** enter one URL per line plus an allowed host (default `udir.no`). Each URL becomes a job.
+- **Upload files:** `.pdf`, `.eml`, `.txt` and `.md` files, up to 100 MB per request. Each file becomes a job, stored under `Ingestion:UploadPath` with a unique name.
+- **Jobs:** a table shows every job and its status, refreshed every 3 seconds from `GET /api/jobs`. Finished jobs can be re-run. Jobs are kept in SQLite (`ConnectionStrings:Ingestion`) and processed one at a time by a background worker; jobs interrupted by a restart are re-queued at startup.
+- **Scripts:** `POST /api/jobs` with `{ "urls": [...], "allowedHost": "udir.no" }` queues URL jobs. `TestIngest.ps1` starts the app and queues a sample crawl.
 
-| Option | Default | Description |
+At startup, and before each job, Ingestion checks that Ollama is reachable and that the embedding model has been pulled. A missing model fails the job with an "Embedding model '...' not found" message. Set `Ingestion:PullMissing` to `true` to pull it automatically. The embedding model must match the API's `Ollama:EmbeddingModel`.
+
+| Setting | Default | Description |
 | --- | --- | --- |
-| `--path` | – | File or directory of approved material to ingest. |
-| `--urls` | – | Comma-separated seed URLs to crawl. |
-| `--allowed-host` | `udir.no` | Host (and subdomains) allowed when crawling `--urls`. |
-| `--ollama` | `http://localhost:11434` | Ollama base URL. |
-| `--chat-model` | `llama3.1:8b` | Chat model name. |
-| `--embedding-model` | `bge-m3` | Embedding model; must match the API's `Ollama:EmbeddingModel`. |
-| `--qdrant` | `http://localhost:6333` | Qdrant URL. |
-| `--collection` | `udir-praver` | Qdrant collection name. |
-| `--pull-missing` | off | Pull the embedding model if it is not present in Ollama. Accepts an optional value; `false`, `no`, `off` or `0` disable it. |
+| `Ingestion:AllowedHost` | `udir.no` | Default host (and subdomains) allowed when crawling. |
+| `Ingestion:MaxPages` | `250` | Maximum pages fetched per URL job. |
+| `Ingestion:FollowLinks` | `false` | Also follow links found on crawled pages. |
+| `Ingestion:PullMissing` | `false` | Pull the embedding model if Ollama does not have it. |
+| `Ingestion:UploadPath` | `data/uploads` | Where uploaded files are stored (relative to the content root). |
+| `Ingestion:MaxUploadMegabytes` | `100` | Request size limit for uploads. |
+| `ConnectionStrings:Ingestion` | `Data Source=data/ingestion.db` | SQLite database for jobs. |
+| `Ollama:BaseUrl`, `Ollama:EmbeddingModel` | `http://localhost:11434`, `bge-m3` | Ollama endpoint and embedding model. |
+| `Qdrant:Url`, `Qdrant:Collection` | `http://localhost:6333`, `udir-praver` | Qdrant endpoint and collection. |
 
 ## API and troubleshooting
 

@@ -13,14 +13,15 @@ public static partial class CrawlingHelper
     public static async Task<IReadOnlyList<IngestDocument>> CrawlAsync(
         IEnumerable<string> seedUrls,
         string allowedHost,
-        bool toplevelOnly = false
+        bool toplevelOnly = false,
+        int maxPages = 250
     )
     {
         var queue = new Queue<Uri>(seedUrls.Select(url => new Uri(url)));
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var documents = new List<IngestDocument>();
 
-        while ((queue.Count > 0) && (visited.Count < 250))
+        while ((queue.Count > 0) && (visited.Count < maxPages))
         {
             var uri = queue.Dequeue();
 

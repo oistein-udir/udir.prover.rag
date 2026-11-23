@@ -14,6 +14,18 @@ services:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"
+      OLLAMA_MAX_LOADED_MODELS: "2"
+      OLLAMA_NUM_PARALLEL: "2"
+    # Requires an NVIDIA GPU and the NVIDIA Container Toolkit. To run on CPU, remove the deploy block below.
+#    deploy:
+#      resources:
+#        reservations:
+#          devices:
+#            - driver: nvidia
+#              count: all
+#              capabilities: [gpu]
     healthcheck:
       # The ollama image has no curl/wget; `ollama list` succeeds once the server answers.
       test: ["CMD", "ollama", "list"]

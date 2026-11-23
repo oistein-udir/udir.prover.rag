@@ -15,15 +15,15 @@ All inference and embeddings run on self-hosted Ollama; there are no hosted LLM 
 
 ## Getting started
 
-1. Install .NET 10 SDK, Node.js/npm, Docker Compose, and Ollama-compatible model resources.
+1. Install .NET 10 SDK, Node.js/npm, Docker Compose, and Ollama-compatible model resources. The `ollama` service reserves an NVIDIA GPU, so the host needs an NVIDIA driver and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Verify with `docker compose exec ollama nvidia-smi`; after the first chat, `docker compose exec ollama ollama ps` should show the model running on `GPU`. To run on CPU only, remove the `deploy` block under `ollama` in `docker-compose.yml` (inference will be much slower).
 2. From the repository root, run `docker compose up --build`. The one-shot `ollama-init` service pulls the configured models (`bge-m3` and `llama3.1:8b`) into the `ollama` container before the API starts; the first run can take a while. To pull models manually, run `docker compose exec ollama ollama pull bge-m3` and `docker compose exec ollama ollama pull llama3.1:8b` (plain `ollama pull ...` only works for a host-installed Ollama). Override the models with the `OLLAMA_CHAT_MODEL` / `OLLAMA_EMBEDDING_MODEL` environment variables.
 3. Configure API JWT bearer authority/audience and the frontend `VITE_ENTRA_CLIENT_ID`, `VITE_ENTRA_AUTHORITY`, `VITE_API_SCOPE`, and `VITE_API_URL` values for your Entra application. The chat endpoint requires an authenticated bearer token. In the Development environment, `Auth:Disabled` in `src/Udir.Chatbot.Api/appsettings.Development.json` turns this off for local use, and `Cors:Origins` there includes the Prøver origin `https://localhost:44336` so Prøver's chatbot can call the API locally.
 4. In `web/`, run `npm install` then `npm run dev`. To ingest trusted material, see [Ingestion](#ingestion). The chat cannot answer until ingestion has run successfully; until then it reports "Knowledge base not available" (code `vector_collection_missing`). Check `GET http://localhost:8080/health/ready` to confirm everything is in place.
-5. Run `dotnet test src/Udir.Chatbot.sln` for the core tests, and `npm test` in `web/` for the web tests (vitest; requires Node.js 22.12+).
+5. Run `dotnet test /Udir.Chatbot.slnx` for the core tests, and `npm test` in `web/` for the web tests (vitest; requires Node.js 22.12+).
 
 ### Ingestion
 
-Ingestion is an ASP.NET Core Razor Pages app. Run it with `dotnet run --project src/Udir.Chatbot.Ingestion` (UI at `http://localhost:5000` unless you pass `-- --urls http://localhost:8081`), or with `docker compose up ingestion` (UI at `http://localhost:8081`). Its settings live in `src/Udir.Chatbot.Ingestion/appsettings.json`; `Ollama:*` and `Qdrant:*` match the API.
+Ingestion is an ASP.NET Core Razor Pages app. Run it with `dotnet run --project src/Udir.Chatbot.Ingestion` (UI at `http://localhost:5000` unless you pass `-- --urls http://localhost:8081`), or with `docker compose up ingestion` (UI at `http://localhost:8081`). Its settings live in `src/Udir.Chatbot.Ingestion/appsettings.json`; `Ollama:BaseUrl`/`EmbeddingModel` and `Qdrant:Url`/`Collection` match the API. Rows marked *API only* below are read only by the API (`src/Udir.Chatbot.Api/appsettings.json`); Ingestion uses fixed 600 s / 300 s Ollama/Qdrant timeouts.
 
 - **Crawl URLs:** enter one URL per line plus an allowed host (default `udir.no`). Each URL becomes a job.
 - **Upload files:** `.pdf`, `.eml`, `.txt` and `.md` files, up to 100 MB per request. Each file becomes a job, stored under `Ingestion:UploadPath` with a unique name.
@@ -43,6 +43,10 @@ At startup, and before each job, Ingestion checks that Ollama is reachable and t
 | `ConnectionStrings:Ingestion` | `Data Source=data/ingestion.db` | SQLite database for jobs. |
 | `Ollama:BaseUrl`, `Ollama:EmbeddingModel` | `http://localhost:11434`, `bge-m3` | Ollama endpoint and embedding model. |
 | `Qdrant:Url`, `Qdrant:Collection` | `http://localhost:6333`, `udir-praver` | Qdrant endpoint and collection. |
+| `Ollama:TimeoutSeconds`, `Qdrant:TimeoutSeconds` | `300`, `30` | *API only.* HTTP timeouts for Ollama and Qdrant calls. Timeouts are reported as `upstream_timeout`. |
+| `Retrieval:TopK` | `3` | *API only.* Number of document chunks retrieved per question. |
+| `Ollama:KeepAlive`, `Ollama:NumCtx`, `Ollama:NumPredict` | `-1m`, `4096`, `512` | *API only.* Ollama `keep_alive` (`-1` keeps models loaded), context window and maximum generated tokens for chat. |
+| `Ollama:WarmUpOnStartup` | `true` | *API only.* Send one tiny embedding and chat request in the background at startup so the models are loaded before the first question. |
 
 ## API and troubleshooting
 
@@ -78,5 +82,5 @@ docker compose exec ollama ollama list
 
 ## Production
 
-For production, deploy the API and static frontend behind HTTPS, and keep Ollama and Qdrant private on a VNet. `infra/main.bicep` is an infrastructure sketch; GPU-backed Ollama may require a private GPU VM if regional Container Apps GPU capacity is unavailable. Configure Qdrant persistent storage and private networking for the chosen hosting environment.
+For production, deploy the API and static frontend behind HTTPS, and keep Ollama and Qdrant private on a VNet. `infra/main.bicep` is an infrastructure sketch. Ollama runs on a serverless GPU workload profile in Azure Container Apps (`gpuProfileType`: `Consumption-GPU-NC8as-T4` by default, or `Consumption-GPU-NC24-A100`). This requires GPU quota for the chosen profile in the target subscription and region; check availability before deploying, as serverless GPU is limited to supported regions. If quota or region support is missing, deploy with `useGpu=false` to fall back to CPU (4 vCPU / 16Gi, slower inference), or use a private GPU VM instead. Configure Qdrant persistent storage and private networking for the chosen hosting environment.
 

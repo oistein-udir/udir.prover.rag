@@ -30,7 +30,8 @@ builder.Services.AddChatbotInfrastructure(configuration["Ollama:BaseUrl"] ?? Ing
                                           configuration["Ollama:ChatModel"] ?? IngestionOptions.Defaults.ChatModel,
                                           configuration["Ollama:EmbeddingModel"] ?? IngestionOptions.Defaults.EmbeddingModel,
                                           configuration["Qdrant:Url"] ?? IngestionOptions.Defaults.Qdrant,
-                                          configuration["Qdrant:Collection"] ?? IngestionOptions.Defaults.Collection);
+                                          configuration["Qdrant:Collection"] ?? IngestionOptions.Defaults.Collection,
+                                          new RuntimeOptions(OllamaTimeoutSeconds: 600, QdrantTimeoutSeconds: 300));
 
 builder.Services.AddRazorPages();
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));

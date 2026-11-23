@@ -4,15 +4,17 @@ using Udir.Chatbot.Core;
 
 namespace Udir.Chatbot.Infrastructure;
 
-public sealed class Retriever(IEmbeddingGenerator<string, Embedding<float>> embeddings, IVectorStore vectorStore) : IRetriever
+public sealed class Retriever(IEmbeddingGenerator<string, Embedding<float>> embeddings, IVectorStore vectorStore, RuntimeOptions? runtime = null) : IRetriever
 {
+    private readonly RuntimeOptions _runtime = runtime ?? new RuntimeOptions();
+
     public async Task<IReadOnlyList<RetrievedChunk>> RetrieveAsync(string query, CancellationToken cancellationToken = default)
     {
         GeneratedEmbeddings<Embedding<float>> queryEmbedding;
 
         try
         {
-            queryEmbedding = await embeddings.GenerateAsync([query], cancellationToken: cancellationToken);
+            queryEmbedding = await embeddings.GenerateAsync([query], _runtime.ToEmbeddingOptions(), cancellationToken);
         }
         catch (Exception ex) when (UpstreamErrorClassifier.ShouldWrap(ex, cancellationToken))
         {
@@ -21,7 +23,7 @@ public sealed class Retriever(IEmbeddingGenerator<string, Embedding<float>> embe
 
         try
         {
-            return await vectorStore.SearchAsync(queryEmbedding[0].Vector.ToArray(), limit: 5, cancellationToken);
+            return await vectorStore.SearchAsync(queryEmbedding[0].Vector.ToArray(), limit: _runtime.TopK, cancellationToken);
         }
         catch (Exception ex) when (UpstreamErrorClassifier.ShouldWrap(ex, cancellationToken))
         {
@@ -30,8 +32,10 @@ public sealed class Retriever(IEmbeddingGenerator<string, Embedding<float>> embe
     }
 }
 
-public sealed class ChatService(IChatClient chatClient, IRetriever retriever, IPromptBuilder promptBuilder, IPiiScrubber scrubber) : IChatService
+public sealed class ChatService(IChatClient chatClient, IRetriever retriever, IPromptBuilder promptBuilder, IPiiScrubber scrubber, RuntimeOptions? runtime = null) : IChatService
 {
+    private readonly RuntimeOptions _runtime = runtime ?? new RuntimeOptions();
+
     public IReadOnlyList<SourceRef> LastSources { get; private set; } = [];
 
     public async IAsyncEnumerable<string> StreamAsync(ChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -41,7 +45,7 @@ public sealed class ChatService(IChatClient chatClient, IRetriever retriever, IP
         LastSources = context.Select(item => item.Chunk.Source).DistinctBy(source => source.Id).ToArray();
         var prompt = promptBuilder.Build(safeInput, context, request.Language);
 
-        var updates = chatClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.System, prompt)], cancellationToken: cancellationToken);
+        var updates = chatClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.System, prompt)], _runtime.ToChatOptions(), cancellationToken);
         await using var enumerator = updates.GetAsyncEnumerator(cancellationToken);
 
         // C# does not allow yield inside a try block with a catch clause, so failures are wrapped in MoveNextOrWrapAsync.

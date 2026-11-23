@@ -48,10 +48,19 @@ builder.Services.AddChatbotInfrastructure(
     configuration["Ollama:ChatModel"] ?? "llama3.1:8b",
     configuration["Ollama:EmbeddingModel"] ?? "bge-m3",
     configuration["Qdrant:Url"] ?? "http://localhost:6333",
-    configuration["Qdrant:Collection"] ?? "udir-praver");
+    configuration["Qdrant:Collection"] ?? "udir-praver",
+    new RuntimeOptions(
+        OllamaTimeoutSeconds: configuration.GetValue("Ollama:TimeoutSeconds", 300),
+        QdrantTimeoutSeconds: configuration.GetValue("Qdrant:TimeoutSeconds", 30),
+        TopK: configuration.GetValue("Retrieval:TopK", 3),
+        KeepAlive: configuration.GetValue("Ollama:KeepAlive", "-1m")!,
+        NumCtx: configuration.GetValue("Ollama:NumCtx", 4096),
+        NumPredict: configuration.GetValue("Ollama:NumPredict", 512),
+        WarmUpOnStartup: configuration.GetValue("Ollama:WarmUpOnStartup", true)));
 builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ReadinessCache>();
 builder.Services.AddHostedService<StartupReadinessCheck>();
+builder.Services.AddHostedService<ModelWarmUp>();
 
 var app = builder.Build();
 if (authDisabled)

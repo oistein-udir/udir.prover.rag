@@ -70,6 +70,22 @@ services:
         condition: service_healthy
       ollama-init:
         condition: service_completed_successfully
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        # VITE_* values are baked into the bundle at build time; rebuild after changing them.
+        VITE_AUTH_DISABLED: ${VITE_AUTH_DISABLED:-true}
+        VITE_ENTRA_CLIENT_ID: ${VITE_ENTRA_CLIENT_ID:-}
+        VITE_ENTRA_AUTHORITY: ${VITE_ENTRA_AUTHORITY:-}
+        VITE_API_SCOPE: ${VITE_API_SCOPE:-}
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8080/api/chat}
+    ports:
+      # 5173 matches the API's Development Cors:Origins.
+      - "5173:80"
+    depends_on:
+      - api
   ingestion:
     build:
       context: .

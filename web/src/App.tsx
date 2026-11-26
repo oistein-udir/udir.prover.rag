@@ -1,12 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { normalizeSources, readErrorMessage, streamErrorMessage, type ApiError, type Source } from './api'
 
 type Language = 'nb' | 'nn' | 'en'
-type Message = { role: 'user' | 'assistant'; text: string; sources?: Source[]; error?: ApiError }
+type Message = { role: 'user' | 'assistant'; text: string; sources?: Source[]; error?: ApiError; startedAt?: number; elapsedMs?: number }
 
 const labels = {
   nb: {
     title: 'Udir Prøver – chat', placeholder: 'Still et spørsmål om prøver…', send: 'Send',
+    queryDuration: 'Svartid',
     genericError: 'Noe gikk galt.', invalidRequest: 'Forespørselen var ugyldig.', requestFailed: (status: number) => `Forespørselen feilet (${status})`,
     errors: {
       vector_collection_missing: 'Kunnskapsbasen er ikke klar ennå. Prøv igjen senere.',
@@ -21,6 +22,7 @@ const labels = {
   },
   nn: {
     title: 'Udir Prøver – chat', placeholder: 'Still eit spørsmål om prøver…', send: 'Send',
+    queryDuration: 'Svartid',
     genericError: 'Noko gjekk gale.', invalidRequest: 'Førespurnaden var ugyldig.', requestFailed: (status: number) => `Førespurnaden feila (${status})`,
     errors: {
       vector_collection_missing: 'Kunnskapsbasen er ikkje klar enno. Prøv igjen seinare.',
@@ -35,6 +37,7 @@ const labels = {
   },
   en: {
     title: 'Udir Tests – chat', placeholder: 'Ask a question about tests…', send: 'Send',
+    queryDuration: 'Response time',
     genericError: 'Something went wrong.', invalidRequest: 'The request was invalid.', requestFailed: (status: number) => `Request failed (${status})`,
     errors: {
       vector_collection_missing: 'The knowledge base is not ready yet. Please try again later.',
@@ -49,6 +52,16 @@ const labels = {
   },
 }
 
+function QueryTimer({ startedAt, elapsedMs, label }: { startedAt: number; elapsedMs?: number; label: string }) {
+  const [runningMs, setRunningMs] = useState(() => performance.now() - startedAt)
+  useEffect(() => {
+    if (elapsedMs !== undefined) return
+    const interval = window.setInterval(() => setRunningMs(performance.now() - startedAt), 50)
+    return () => window.clearInterval(interval)
+  }, [startedAt, elapsedMs])
+  return <div className="query-timing" role="timer" aria-live="off">{label}: {((elapsedMs ?? runningMs) / 1000).toFixed(2)} s</div>
+}
+
 export default function App() {
   const [language, setLanguage] = useState<Language>('nb')
   const [messages, setMessages] = useState<Message[]>([])
@@ -59,9 +72,10 @@ export default function App() {
   async function send() {
     const question = input.trim()
     if (!question || busy) return
+    const startedAt = performance.now()
     setInput('')
     setBusy(true)
-    setMessages((current) => [...current, { role: 'user', text: question }, { role: 'assistant', text: '' }])
+    setMessages((current) => [...current, { role: 'user', text: question }, { role: 'assistant', text: '', startedAt }])
     const showError = (error: ApiError) => setMessages((current) => current.map((message, index) => index === current.length - 1 ? { ...message, error } : message))
     try {
       const response = await fetch(import.meta.env.VITE_API_URL ?? 'http://localhost:8080/api/chat', {
@@ -104,14 +118,19 @@ export default function App() {
       }
     } catch (error) {
       showError({ message: copy.genericError, detail: error instanceof Error ? error.message : undefined })
-    } finally { setBusy(false) }
+    } finally {
+      const elapsedMs = performance.now() - startedAt
+      setMessages((current) => current.map((message, index) => index === current.length - 1 ? { ...message, elapsedMs } : message))
+      setBusy(false)
+    }
   }
 
   return <main>
     <header><h1>{copy.title}</h1><label>Language <select value={language} onChange={(event) => setLanguage(event.target.value as Language)}><option value="nb">Bokmål</option><option value="nn">Nynorsk</option><option value="en">English</option></select></label></header>
       <section aria-live="polite">{messages.map((message, index) => <article key={index} className={message.role}><strong>{message.role === 'user' ? 'You' : 'Udir'}</strong>{message.text ? <p>{message.text}</p> : null}
         {message.sources?.length ? <ul>{message.sources.map((source, sourceIndex) => <li key={sourceIndex}>{source.url ? <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a> : source.title}</li>)}</ul> : null}
-        {message.error ? <div className="error" role="alert"><p>{message.error.message}</p>{message.error.detail && message.error.detail !== message.error.message ? <p className="error-detail">{message.error.detail}</p> : null}</div> : null}</article>)}</section>
+        {message.error ? <div className="error" role="alert"><p>{message.error.message}</p>{message.error.detail && message.error.detail !== message.error.message ? <p className="error-detail">{message.error.detail}</p> : null}</div> : null}
+        {message.role === 'assistant' && message.startedAt !== undefined ? <QueryTimer startedAt={message.startedAt} elapsedMs={message.elapsedMs} label={copy.queryDuration} /> : null}</article>)}</section>
       <form onSubmit={(event) => { event.preventDefault(); void send() }}><input value={input} onChange={(event) => setInput(event.target.value)} placeholder={copy.placeholder} /><button disabled={busy}>{copy.send}</button></form>
   </main>
 }

@@ -46,9 +46,11 @@ var app = builder.Build();
 
 app.UseCors();
 
-using (var scope = app.Services.CreateScope())
+await using (var scope = app.Services.CreateAsyncScope())
 {
-    scope.ServiceProvider.GetRequiredService<IngestionDbContext>().Database.EnsureCreated();
+    var db = scope.ServiceProvider.GetRequiredService<IngestionDbContext>();
+    await db.Database.EnsureCreatedAsync();
+    await IngestionSchemaUpgrade.UpgradeAsync(db);
 }
 
 app.MapRazorPages();
@@ -62,18 +64,23 @@ app.MapPost("/api/jobs", async (CreateUrlJobsRequest request, IngestionJobServic
 
     var errors = urls.Count == 0
         ? new List<string> { "At least one URL is required." }
-        : IngestionJobService.ValidateUrls(urls);
+        : IngestionJobService.ValidateUrls(urls).ToList();
+
+    if (request.MaxPages is <= 0)
+    {
+        errors.Add("Maximum pages must be a positive integer.");
+    }
 
     if (errors.Count > 0)
     {
         return Results.BadRequest(new { errors });
     }
 
-    var created = await jobs.QueueUrlJobsAsync(urls);
+    var created = await jobs.QueueUrlJobsAsync(urls, request.TopLevelOnly, request.MaxPages);
 
     return Results.Accepted("/api/jobs", new { jobIds = created.Select(job => job.Id) });
 });
 
 app.Run();
 
-internal sealed record CreateUrlJobsRequest(string[]? Urls);
+internal sealed record CreateUrlJobsRequest(string[]? Urls, bool? TopLevelOnly = null, int? MaxPages = null);

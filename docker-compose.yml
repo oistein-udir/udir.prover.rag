@@ -1,3 +1,5 @@
+name: ai
+
 x-ollama-models: &ollama-models
   OLLAMA_CHAT_MODEL: &ollama-chat-model ${OLLAMA_CHAT_MODEL:-llama3.1:8b}
   OLLAMA_EMBEDDING_MODEL: &ollama-embedding-model ${OLLAMA_EMBEDDING_MODEL:-bge-m3}

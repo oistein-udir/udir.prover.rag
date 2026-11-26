@@ -11,6 +11,12 @@ public sealed class IndexModel(IngestionJobService jobs, IOptions<IngestionSetti
     public string? Urls { get; set; }
 
     [BindProperty]
+    public bool TopLevelOnly { get; set; }
+
+    [BindProperty]
+    public int MaxPages { get; set; }
+
+    [BindProperty]
     public List<IFormFile> Uploads { get; set; } = [];
 
     [TempData]
@@ -18,9 +24,20 @@ public sealed class IndexModel(IngestionJobService jobs, IOptions<IngestionSetti
 
     public long MaxUploadMegabytes => options.Value.MaxUploadMegabytes;
 
+    public void OnGet()
+    {
+        TopLevelOnly = !options.Value.FollowLinks;
+        MaxPages = options.Value.MaxPages;
+    }
+
     public async Task<IActionResult> OnPostUrlsAsync()
     {
         var urls = (Urls ?? string.Empty).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        if (MaxPages <= 0)
+        {
+            ModelState.AddModelError(nameof(MaxPages), "Maximum pages must be a positive integer.");
+        }
 
         if (urls.Length == 0)
         {
@@ -39,7 +56,7 @@ public sealed class IndexModel(IngestionJobService jobs, IOptions<IngestionSetti
             return Page();
         }
 
-        var created = await jobs.QueueUrlJobsAsync(urls);
+        var created = await jobs.QueueUrlJobsAsync(urls, TopLevelOnly, MaxPages);
 
         Message = $"Queued {created.Count} URL job(s).";
 

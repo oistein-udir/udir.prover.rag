@@ -9,9 +9,9 @@
     <ProjectReference Include="../Udir.Chatbot.Api/Udir.Chatbot.Api.csproj" />
     <ProjectReference Include="../Udir.Chatbot.Core/Udir.Chatbot.Core.csproj" />
     <ProjectReference Include="../Udir.Chatbot.Infrastructure/Udir.Chatbot.Infrastructure.csproj" />
+    <ProjectReference Include="../Udir.Chatbot.Ingestion/Udir.Chatbot.Ingestion.csproj" Aliases="Ingestion" />
     <Compile Include="../Udir.Chatbot.Ingestion/Helpers/Args.cs" Link="Ingestion/Args.cs" />
     <Compile Include="../Udir.Chatbot.Ingestion/Helpers/OllamaModelGuard.cs" Link="Ingestion/OllamaModelGuard.cs" />
-    <Compile Include="../Udir.Chatbot.Ingestion/Helpers/CrawlingHelper.cs" Link="Ingestion/CrawlingHelper.cs" />
     <PackageReference Include="MimeKit" />
     <PackageReference Include="UglyToad.PdfPig" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />

@@ -32,13 +32,23 @@ public sealed class IngestionJobService(
         return errors;
     }
 
-    public async Task<IReadOnlyList<IngestionJob>> QueueUrlJobsAsync(IReadOnlyList<string> urls)
+    public async Task<IReadOnlyList<IngestionJob>> QueueUrlJobsAsync(
+        IReadOnlyList<string> urls,
+        bool? topLevelOnly = null,
+        int? maxPages = null)
     {
+        if (maxPages is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxPages), maxPages, "Maximum pages must be a positive integer.");
+        }
+
         var jobs = urls
             .Select(url => new IngestionJob
             {
                 SourceType = IngestionSourceType.Url,
                 Source = url,
+                TopLevelOnly = topLevelOnly,
+                MaxPages = maxPages,
                 Status = IngestionJobStatus.Queued,
                 QueuedAt = DateTimeOffset.UtcNow
             })
@@ -99,6 +109,8 @@ public sealed class IngestionJobService(
         {
             SourceType = source.SourceType,
             Source = source.Source,
+            TopLevelOnly = source.TopLevelOnly,
+            MaxPages = source.MaxPages,
             StoredFilePath = source.StoredFilePath,
             FileSize = source.FileSize,
             ContentType = source.ContentType,

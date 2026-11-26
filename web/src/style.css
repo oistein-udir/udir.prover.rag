@@ -14,3 +14,4 @@ form input { flex: 1; }
 .error { margin: .5rem 0 0; padding: .6rem .8rem; background: #fdecea; color: #842029; border-left: 4px solid #b42318; border-radius: 6px; }
 .error p { margin: 0; }
 .error .error-detail { margin-top: .35rem; font-size: .85rem; opacity: .85; }
+.query-timing { margin-top: .5rem; color: #526171; font-size: .8rem; font-variant-numeric: tabular-nums; }

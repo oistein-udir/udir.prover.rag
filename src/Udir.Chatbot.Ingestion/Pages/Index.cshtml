@@ -19,6 +19,18 @@
                         <label asp-for="Urls" class="form-label">URLs (one per line)</label>
                         <textarea asp-for="Urls" class="form-control" rows="5"
                                   placeholder="https://www.udir.no/eksamen-og-prover/prover/nasjonale-prover/"></textarea>
+                        <span asp-validation-for="Urls" class="text-danger"></span>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input asp-for="TopLevelOnly" class="form-check-input" />
+                        <label asp-for="TopLevelOnly" class="form-check-label">Seed page only (do not follow links)</label>
+                        <div class="form-text">Uncheck to follow links from each submitted URL.</div>
+                        <span asp-validation-for="TopLevelOnly" class="text-danger"></span>
+                    </div>
+                    <div class="mb-3">
+                        <label asp-for="MaxPages" class="form-label">Maximum pages per URL</label>
+                        <input asp-for="MaxPages" type="number" min="1" step="1" class="form-control" />
+                        <span asp-validation-for="MaxPages" class="text-danger"></span>
                     </div>
                     <div asp-validation-summary="All" class="text-danger mb-3"></div>
                     <button type="submit" class="btn btn-primary">Queue URLs</button>

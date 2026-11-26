@@ -23,6 +23,10 @@ public sealed class IngestionJob
     /// <summary>The URL for URL jobs, or the original file name for file jobs.</summary>
     public string Source { get; set; } = string.Empty;
 
+    public bool? TopLevelOnly { get; set; }
+
+    public int? MaxPages { get; set; }
+
     public string? StoredFilePath { get; set; }
 
     public long? FileSize { get; set; }

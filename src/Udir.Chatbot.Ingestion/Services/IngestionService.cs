@@ -27,8 +27,8 @@ public sealed class IngestionService(
         if (job.SourceType == IngestionSourceType.Url)
         {
             documents = await CrawlingHelper.CrawlAsync([job.Source],
-                                                        !_settings.FollowLinks,
-                                                        _settings.MaxPages);
+                                                        job.TopLevelOnly ?? !_settings.FollowLinks,
+                                                        job.MaxPages ?? _settings.MaxPages);
 
             if (documents.Count == 0)
             {

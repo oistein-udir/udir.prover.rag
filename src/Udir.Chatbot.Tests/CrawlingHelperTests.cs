@@ -1,13 +1,39 @@
+extern alias Ingestion;
+
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using Udir.Chatbot.Ingestion.Helpers;
+using Ingestion::Udir.Chatbot.Ingestion.Helpers;
 using Xunit;
 
 namespace Udir.Chatbot.Tests;
 
 public sealed class CrawlingHelperTests
 {
+    [Theory]
+    [InlineData(true, 10)]
+    [InlineData(false, 1)]
+    public async Task CrawlAsync_TopLevelOnlyOrMaximumOne_DoesNotFetchLinkedPage(bool topLevelOnly, int maxPages)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var server = ServeAsync(listener, port);
+        var seed = $"http://127.0.0.1:{port}/seed";
+
+        try
+        {
+            var documents = await CrawlingHelper.CrawlAsync([seed], toplevelOnly: topLevelOnly, maxPages: maxPages);
+
+            Assert.Equal(seed, Assert.Single(documents).Url);
+        }
+        finally
+        {
+            listener.Stop();
+            await server;
+        }
+    }
+
     [Fact]
     public async Task CrawlAsync_FollowsCrossHostHttpLinks_AndSkipsNonHttpSchemes()
     {

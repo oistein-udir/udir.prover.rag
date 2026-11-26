@@ -55,7 +55,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: src/Udir.Chatbot.Api/Dockerfile
     ports:
       - "8080:8080"
     environment:

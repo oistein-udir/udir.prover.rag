@@ -101,7 +101,7 @@ Run these commands from the repository root. ACR Tasks performs the builds in Az
 az acr build `
   --registry $registry `
   --image "udir-chatbot-api:$imageTag" `
-  --file Dockerfile .
+  --file src/Udir.Chatbot.Api/Dockerfile .
 
 az acr build `
   --registry $registry `

@@ -18,14 +18,15 @@ services:
       OLLAMA_KEEP_ALIVE: "-1"
       OLLAMA_MAX_LOADED_MODELS: "2"
       OLLAMA_NUM_PARALLEL: "2"
-    # Requires an NVIDIA GPU and the NVIDIA Container Toolkit. To run on CPU, remove the deploy block below.
-#    deploy:
-#      resources:
-#        reservations:
-#          devices:
-#            - driver: nvidia
-#              count: all
-#              capabilities: [gpu]
+    # GPU acceleration is opt-in and requires an NVIDIA GPU and the NVIDIA Container Toolkit.
+    # Uncomment the block below to enable it.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
     healthcheck:
       # The ollama image has no curl/wget; `ollama list` succeeds once the server answers.
       test: ["CMD", "ollama", "list"]
@@ -61,8 +62,6 @@ services:
       Ollama__ChatModel: *ollama-chat-model
       Ollama__EmbeddingModel: *ollama-embedding-model
       Qdrant__Url: http://qdrant:6333
-      Authentication__JwtBearer__Authority: ${OIDC_AUTHORITY:-}
-      Authentication__JwtBearer__Audience: ${OIDC_AUDIENCE:-}
     depends_on:
       qdrant:
         condition: service_started
@@ -76,10 +75,6 @@ services:
       dockerfile: Dockerfile
       args:
         # VITE_* values are baked into the bundle at build time; rebuild after changing them.
-        VITE_AUTH_DISABLED: ${VITE_AUTH_DISABLED:-true}
-        VITE_ENTRA_CLIENT_ID: ${VITE_ENTRA_CLIENT_ID:-}
-        VITE_ENTRA_AUTHORITY: ${VITE_ENTRA_AUTHORITY:-}
-        VITE_API_SCOPE: ${VITE_API_SCOPE:-}
         VITE_API_URL: ${VITE_API_URL:-http://localhost:8080/api/chat}
     ports:
       # 5173 matches the API's Development Cors:Origins.

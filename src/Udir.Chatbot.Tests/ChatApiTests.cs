@@ -60,24 +60,22 @@ public sealed class ChatApiTests
     }
 
     [Fact]
-    public async Task PostChat_ModelMissingBeforeFirstTokenInProduction_Returns503ProblemWithGenericDetail()
+    public async Task PostChat_ModelMissingBeforeFirstTokenInProduction_Returns503ProblemWithOperatorDetail()
     {
         await using var factory = new ChatbotApiFactory(Environments.Production);
         factory.ChatService.Stream = _ => StubChatService.TokensThenThrow(ChatModelMissing);
 
         using var response = await PostChatAsync(factory, "hei");
 
-        var body = await response.Content.ReadAsStringAsync();
         var problem = await ReadProblemAsync(response, HttpStatusCode.ServiceUnavailable);
         Assert.Equal(UpstreamFailureCodes.OllamaModelMissing, problem.GetProperty("code").GetString());
-        Assert.Equal("AI model not available", problem.GetProperty("title").GetString());
-        Assert.Equal("The AI model is not available right now. Please try again later.", problem.GetProperty("detail").GetString());
-        Assert.DoesNotContain(TestEndpoints.ChatModel, body);
-        Assert.DoesNotContain("ollama.test", body);
+        Assert.Equal(
+            $"Ollama model '{TestEndpoints.ChatModel}' is not available at {TestEndpoints.OllamaUrl}. Pull it with `docker compose exec ollama ollama pull {TestEndpoints.ChatModel}` (or `ollama pull {TestEndpoints.ChatModel}` for a host install).",
+            problem.GetProperty("detail").GetString());
     }
 
     [Fact]
-    public async Task PostChat_QdrantErrorBeforeFirstTokenInProduction_Returns502ProblemWithGenericDetail()
+    public async Task PostChat_QdrantErrorBeforeFirstTokenInProduction_Returns502ProblemWithOperatorDetail()
     {
         await using var factory = new ChatbotApiFactory(Environments.Production);
         factory.ChatService.Stream = _ => StubChatService.TokensThenThrow(QdrantBadRequest);
@@ -87,30 +85,6 @@ public sealed class ChatApiTests
         var problem = await ReadProblemAsync(response, HttpStatusCode.BadGateway);
         Assert.Equal(UpstreamFailureCodes.QdrantError, problem.GetProperty("code").GetString());
         Assert.Equal("Knowledge base error", problem.GetProperty("title").GetString());
-        Assert.Equal("A service the chatbot depends on returned an error. Please try again later.", problem.GetProperty("detail").GetString());
-    }
-
-    [Fact]
-    public async Task PostChat_DiagnosticsDisabledInDevelopment_ReturnsGenericDetail()
-    {
-        await using var factory = new ChatbotApiFactory(Environments.Development, new Dictionary<string, string?> { ["Errors:IncludeDiagnostics"] = "false" });
-        factory.ChatService.Stream = _ => StubChatService.TokensThenThrow(ChatModelMissing);
-
-        using var response = await PostChatAsync(factory, "hei");
-
-        var problem = await ReadProblemAsync(response, HttpStatusCode.ServiceUnavailable);
-        Assert.Equal("The AI model is not available right now. Please try again later.", problem.GetProperty("detail").GetString());
-    }
-
-    [Fact]
-    public async Task PostChat_DiagnosticsEnabledInProduction_ReturnsOperatorDetail()
-    {
-        await using var factory = new ChatbotApiFactory(Environments.Production, new Dictionary<string, string?> { ["Errors:IncludeDiagnostics"] = "true" });
-        factory.ChatService.Stream = _ => StubChatService.TokensThenThrow(QdrantBadRequest);
-
-        using var response = await PostChatAsync(factory, "hei");
-
-        var problem = await ReadProblemAsync(response, HttpStatusCode.BadGateway);
         Assert.Equal(
             $"Qdrant at {TestEndpoints.QdrantUrl} returned an error for collection '{TestEndpoints.Collection}': Vector dimension error",
             problem.GetProperty("detail").GetString());
@@ -119,7 +93,7 @@ public sealed class ChatApiTests
     [Fact]
     public async Task PostChat_UnclassifiedFailureAfterFirstToken_Returns200WithFinalInternalErrorEvent()
     {
-        await using var factory = new ChatbotApiFactory(Environments.Development);
+        await using var factory = new ChatbotApiFactory(Environments.Production);
         factory.ChatService.Stream = _ => StubChatService.TokensThenThrow(new InvalidOperationException("bug"), "Hei");
 
         using var response = await PostChatAsync(factory, "hei");
@@ -127,9 +101,11 @@ public sealed class ChatApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var events = ParseEvents(await response.Content.ReadAsStringAsync());
         Assert.Equal(["token", "error"], events.Select(item => item.Event));
-        Assert.Equal(
-            """{"status":500,"code":"internal_error","title":"Unexpected error","detail":"The request failed because of an unexpected error. Please try again."}""",
-            events[1].Data);
+        using var json = JsonDocument.Parse(events[1].Data);
+        Assert.Equal(500, json.RootElement.GetProperty("status").GetInt32());
+        Assert.Equal(UpstreamFailureCodes.InternalError, json.RootElement.GetProperty("code").GetString());
+        Assert.Equal("Unexpected error", json.RootElement.GetProperty("title").GetString());
+        Assert.StartsWith($"{typeof(InvalidOperationException).FullName}: bug", json.RootElement.GetProperty("detail").GetString());
     }
 
     [Fact]
@@ -150,7 +126,7 @@ public sealed class ChatApiTests
     }
 
     [Fact]
-    public async Task PostChat_UpstreamFailureAfterFirstTokenInProduction_ErrorEventHasGenericDetail()
+    public async Task PostChat_UpstreamFailureAfterFirstTokenInProduction_ErrorEventHasOperatorDetail()
     {
         await using var factory = new ChatbotApiFactory(Environments.Production);
         factory.ChatService.Stream = _ => StubChatService.TokensThenThrow(OllamaConnectionRefused, "Hei");
@@ -160,9 +136,12 @@ public sealed class ChatApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var events = ParseEvents(await response.Content.ReadAsStringAsync());
         Assert.Equal(["token", "error"], events.Select(item => item.Event));
+        using var json = JsonDocument.Parse(events[1].Data);
+        Assert.Equal((int)HttpStatusCode.ServiceUnavailable, json.RootElement.GetProperty("status").GetInt32());
+        Assert.Equal(UpstreamFailureCodes.OllamaUnreachable, json.RootElement.GetProperty("code").GetString());
         Assert.Equal(
-            """{"status":503,"code":"ollama_unreachable","title":"AI service unavailable","detail":"The service is temporarily unavailable. Please try again later."}""",
-            events[1].Data);
+            $"Could not reach Ollama at {TestEndpoints.OllamaUrl}. Make sure Ollama is running (e.g. `docker compose up -d ollama`).",
+            json.RootElement.GetProperty("detail").GetString());
     }
 
     [Fact]
@@ -188,55 +167,19 @@ public sealed class ChatApiTests
     }
 
     [Fact]
-    public async Task PostChat_UnhandledExceptionInDevelopment_Returns500ProblemWithMessageButNoStackTrace()
-    {
-        await using var factory = new ChatbotApiFactory(Environments.Development);
-        factory.ChatService.Stream = _ => StubChatService.TokensThenThrow(new InvalidOperationException("Something broke."));
-
-        using var response = await PostChatAsync(factory, "hei");
-
-        var body = await response.Content.ReadAsStringAsync();
-        var problem = await ReadProblemAsync(response, HttpStatusCode.InternalServerError);
-        Assert.Equal("Something broke.", problem.GetProperty("detail").GetString());
-        Assert.Equal(typeof(InvalidOperationException).FullName, problem.GetProperty("exception").GetString());
-        Assert.DoesNotContain(" at ", body);
-    }
-
-    [Fact]
-    public async Task PostChat_UnhandledExceptionInProduction_Returns500ProblemWithoutExceptionDetails()
+    public async Task PostChat_UnhandledExceptionInProduction_Returns500ProblemWithFullDiagnostics()
     {
         await using var factory = new ChatbotApiFactory(Environments.Production);
         factory.ChatService.Stream = _ => StubChatService.TokensThenThrow(new InvalidOperationException("Something broke."));
 
         using var response = await PostChatAsync(factory, "hei");
 
-        var body = await response.Content.ReadAsStringAsync();
         var problem = await ReadProblemAsync(response, HttpStatusCode.InternalServerError);
-        Assert.False(problem.TryGetProperty("exception", out _));
-        Assert.DoesNotContain("Something broke.", body);
-        Assert.DoesNotContain(" at ", body);
-    }
-
-    [Fact]
-    public async Task PostChat_InProductionWithoutCredentials_Returns401()
-    {
-        await using var factory = new ChatbotApiFactory(Environments.Production, authenticateRequests: false);
-
-        using var response = await PostChatAsync(factory, "hei");
-
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task PostChat_RateLimitExceeded_Returns429()
-    {
-        await using var factory = new ChatbotApiFactory(Environments.Development, new Dictionary<string, string?> { ["RateLimit:PermitLimit"] = "1" });
-
-        using var first = await PostChatAsync(factory, "hei");
-        using var second = await PostChatAsync(factory, "hei");
-
-        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        Assert.Equal(HttpStatusCode.TooManyRequests, second.StatusCode);
+        var detail = problem.GetProperty("detail").GetString();
+        Assert.StartsWith($"{typeof(InvalidOperationException).FullName}: Something broke.", detail);
+        Assert.Contains(" at ", detail);
+        Assert.Equal(typeof(InvalidOperationException).FullName, problem.GetProperty("exception").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(problem.GetProperty("stackTrace").GetString()));
     }
 
     private static async Task<HttpResponseMessage> PostChatAsync(ChatbotApiFactory factory, string message)

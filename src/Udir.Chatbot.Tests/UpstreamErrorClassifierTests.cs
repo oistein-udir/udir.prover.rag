@@ -171,16 +171,23 @@ public sealed class UpstreamErrorClassifierTests
 
     [Theory]
     [MemberData(nameof(ClassifiedFailures))]
-    public void Classify_AnyFailure_PublicDetailHasNoInternalNames(Exception exception)
+    public void Classify_AnyFailure_DetailIsOperatorDiagnostic(Exception exception)
     {
         var failure = Classify(exception);
 
-        Assert.NotEqual(failure.Detail, failure.PublicDetail);
-        Assert.EndsWith("Please try again later.", failure.PublicDetail);
-        foreach (var internalName in new[] { "ollama.test", "qdrant.test", TestEndpoints.ChatModel, TestEndpoints.EmbeddingModel, TestEndpoints.Collection, "docker", "Ollama", "Qdrant" })
-        {
-            Assert.DoesNotContain(internalName, failure.PublicDetail, StringComparison.OrdinalIgnoreCase);
-        }
+        Assert.False(string.IsNullOrWhiteSpace(failure.Detail));
+    }
+
+    [Fact]
+    public void Unexpected_DetailIsFullExceptionString()
+    {
+        var exception = new InvalidOperationException("bug");
+
+        var failure = UpstreamErrorClassifier.Unexpected(exception);
+
+        Assert.Equal((int)HttpStatusCode.InternalServerError, failure.Status);
+        Assert.Equal(UpstreamFailureCodes.InternalError, failure.Code);
+        Assert.Equal(exception.ToString(), failure.Detail);
     }
 
     private static UpstreamDependencyException Wrap(UpstreamDependency dependency, Exception inner) => new(dependency, inner);

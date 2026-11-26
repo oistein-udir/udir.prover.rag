@@ -11,8 +11,8 @@ namespace Udir.Chatbot.Api;
 /// <remarks>
 /// Both responses have the shape <c>{ "status": "Healthy" | "Unhealthy", "checks": [{ "name", "status" }] }</c>,
 /// with the checks named and ordered as in <see cref="ReadinessProbe.Checks"/>. Each check also has a
-/// <c>description</c> (which may contain model and collection names and upstream error messages) only
-/// when <see cref="ErrorDiagnosticsOptions.IncludeDiagnostics"/> is set. Results are cached by
+/// <c>description</c> (which may contain model and collection names and upstream error messages).
+/// Results are cached by
 /// <see cref="ReadinessCache"/>.
 /// </remarks>
 internal static class ReadinessEndpoint
@@ -22,7 +22,6 @@ internal static class ReadinessEndpoint
 
     public static async Task<IResult> HandleAsync(
         ReadinessCache cache,
-        ErrorDiagnosticsOptions diagnostics,
         CancellationToken cancellationToken)
     {
         var report = await cache.GetReportAsync(cancellationToken);
@@ -33,7 +32,7 @@ internal static class ReadinessEndpoint
                 .. report.Checks.Select(check => new ReadinessCheckResponse(
                     check.Name,
                     ToStatus(check.IsHealthy),
-                    diagnostics.IncludeDiagnostics ? check.Description : null)),
+                    check.Description)),
             ]);
 
         return Results.Json(response, statusCode: report.IsReady ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);

@@ -1,48 +1,22 @@
-using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Udir.Chatbot.Infrastructure;
 using Udir.Chatbot.Api;
 
 var builder = WebApplication.CreateBuilder(args);
 var configuration = builder.Configuration;
-var isDevelopment = builder.Environment.IsDevelopment();
-var authDisabled = configuration.GetValue("Auth:Disabled", false);
-AuthConfigurationGuard.Validate(authDisabled, builder.Environment.EnvironmentName);
-builder.Services.AddSingleton(new ErrorDiagnosticsOptions(configuration.GetValue(ErrorDiagnosticsOptions.ConfigurationKey, isDevelopment)));
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
-    policy.WithOrigins(configuration.GetSection("Cors:Origins").Get<string[]>() ?? ["http://localhost:5173"])
-        .AllowAnyHeader().AllowAnyMethod()));
-builder.Services.AddRateLimiter(options =>
-{
-    // The default rejection status is 503, which the web client would confuse with an upstream outage.
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddFixedWindowLimiter("chat", limiter =>
-    {
-        limiter.PermitLimit = configuration.GetValue("RateLimit:PermitLimit", 20);
-        limiter.Window = TimeSpan.FromMinutes(1);
-        limiter.QueueLimit = 0;
-    });
-});
+    policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = context =>
 {
-    // Unhandled exceptions get a generic 500 body; with diagnostics enabled add the message (never the stack trace).
-    if (context.Exception is { } exception
-        && context.HttpContext.RequestServices.GetRequiredService<ErrorDiagnosticsOptions>().IncludeDiagnostics)
+    // Unhandled exceptions expose the full exception, its type and its stack trace.
+    if (context.Exception is { } exception)
     {
-        context.ProblemDetails.Detail ??= exception.Message;
+        context.ProblemDetails.Detail = exception.ToString();
         context.ProblemDetails.Extensions["exception"] = exception.GetType().FullName;
+        context.ProblemDetails.Extensions["stackTrace"] = exception.StackTrace;
     }
 });
-if (!authDisabled)
-{
-    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
-    {
-        configuration.GetSection("Authentication:JwtBearer").Bind(options);
-    });
-}
 
-builder.Services.AddAuthorization();
 builder.Services.AddChatbotInfrastructure(
     configuration["Ollama:BaseUrl"] ?? "http://localhost:11434",
     configuration["Ollama:ChatModel"] ?? "llama3.1:8b",
@@ -63,8 +37,6 @@ builder.Services.AddHostedService<StartupReadinessCheck>();
 builder.Services.AddHostedService<ModelWarmUp>();
 
 var app = builder.Build();
-if (authDisabled)
-    app.Logger.LogWarning("AUTHENTICATION IS DISABLED. This is only safe for local development.");
 // Registered first so unhandled exceptions become ProblemDetails in every environment, overriding the developer exception page.
 // In Development, minimal APIs throw BadHttpRequestException for malformed bodies; keep its 400 instead of turning it into a 500.
 app.UseExceptionHandler(new ExceptionHandlerOptions
@@ -74,18 +46,10 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
         : StatusCodes.Status500InternalServerError,
 });
 app.UseCors();
-app.UseRateLimiter();
-if (!authDisabled)
-{
-    app.UseAuthentication();
-    app.UseAuthorization();
-}
 
 app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
-app.MapGet("/health/ready", ReadinessEndpoint.HandleAsync).AllowAnonymous();
-var chatEndpoint = app.MapPost("/api/chat", ChatEndpoint.HandleAsync).RequireRateLimiting("chat");
-if (!authDisabled)
-    chatEndpoint.RequireAuthorization();
+app.MapGet("/health/ready", ReadinessEndpoint.HandleAsync);
+app.MapPost("/api/chat", ChatEndpoint.HandleAsync);
 app.Run();
 
 public partial class Program;

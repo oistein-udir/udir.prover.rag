@@ -11,7 +11,6 @@ public static partial class CrawlingHelper
     private static readonly HttpClient Client = new();
 
     public static async Task<IReadOnlyList<IngestDocument>> CrawlAsync(IEnumerable<string> seedUrls,
-                                                                       string allowedHost,
                                                                        bool toplevelOnly = false,
                                                                        int maxPages = 250)
     {
@@ -22,14 +21,6 @@ public static partial class CrawlingHelper
         while ((queue.Count > 0) && (visited.Count < maxPages))
         {
             var uri = queue.Dequeue();
-
-            if (
-                !uri.Host.Equals(allowedHost, StringComparison.OrdinalIgnoreCase)
-                && !uri.Host.EndsWith("." + allowedHost, StringComparison.OrdinalIgnoreCase)
-            )
-            {
-                continue;
-            }
 
             if (!visited.Add(uri.AbsoluteUri))
             {
@@ -55,16 +46,14 @@ public static partial class CrawlingHelper
                 {
                     foreach (Match link in MyRegex().Matches(html))
                     {
-                        if (
-                            !Uri.TryCreate(uri,
+                        if (!Uri.TryCreate(uri,
                                            WebUtility.HtmlDecode(link.Groups[1].Value),
-                                           out var next)
-                            || (
-                                !next.Host.Equals(allowedHost, StringComparison.OrdinalIgnoreCase)
-                                && !next.Host.EndsWith("." + allowedHost,
-                                                       StringComparison.OrdinalIgnoreCase)
-                            )
-                        )
+                                           out var next))
+                        {
+                            continue;
+                        }
+
+                        if (next.Scheme is not ("http" or "https"))
                         {
                             continue;
                         }
@@ -84,8 +73,7 @@ public static partial class CrawlingHelper
         return documents;
     }
 
-    public static async Task<IReadOnlyList<IngestDocument>> ReadFilesAsync(string path,
-                                                                           IPiiScrubber scrubber)
+    public static async Task<IReadOnlyList<IngestDocument>> ReadFilesAsync(string path)
     {
         var files = Directory.Exists(path)
             ? Directory.GetFiles(path, "*", SearchOption.AllDirectories)
@@ -135,7 +123,7 @@ public static partial class CrawlingHelper
                     continue;
             }
 
-            documents.Add(new IngestDocument(scrubber.Scrub(text),
+            documents.Add(new IngestDocument(text,
                                              Path.GetFileNameWithoutExtension(file),
                                              Url: null,
                                              Path.GetFullPath(file),

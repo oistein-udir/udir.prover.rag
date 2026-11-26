@@ -15,13 +15,11 @@ public sealed record UpstreamEndpoints(
 
 /// <summary>
 /// A description of a failed request. <paramref name="Code"/> is a stable, machine-readable
-/// identifier and <paramref name="Title"/> a short summary; both are safe to show to any client.
-/// <paramref name="Detail"/> tells an operator how to fix the failure and may contain internal URLs,
-/// model and collection names, commands and upstream error messages, so it must only be logged or
-/// shown when diagnostics are enabled. <paramref name="PublicDetail"/> is a generic explanation
-/// without internal names, for everyone else.
+/// identifier, <paramref name="Title"/> a short summary and <paramref name="Detail"/> tells an operator
+/// how to fix the failure; it may contain internal URLs, model and collection names, commands and
+/// upstream error messages.
 /// </summary>
-public sealed record UpstreamFailure(int Status, string Code, string Title, string Detail, string PublicDetail);
+public sealed record UpstreamFailure(int Status, string Code, string Title, string Detail);
 
 /// <summary>Stable values of <see cref="UpstreamFailure.Code"/>.</summary>
 public static class UpstreamFailureCodes
@@ -39,16 +37,12 @@ public static class UpstreamFailureCodes
 /// <summary>Maps exceptions raised by the chat pipeline to client-facing failures.</summary>
 public static class UpstreamErrorClassifier
 {
-    private const string TemporarilyUnavailable = "The service is temporarily unavailable. Please try again later.";
-    private const string DependencyError = "A service the chatbot depends on returned an error. Please try again later.";
-
-    /// <summary>The failure reported when an exception is not recognised as an upstream failure.</summary>
-    public static readonly UpstreamFailure Unexpected = new(
+    /// <summary>The failure reported when an exception is not recognised as an upstream failure; its detail is the full <c>exception.ToString()</c>.</summary>
+    public static UpstreamFailure Unexpected(Exception exception) => new(
         (int)HttpStatusCode.InternalServerError,
         UpstreamFailureCodes.InternalError,
         "Unexpected error",
-        "The request failed because of an unexpected error. Please try again.",
-        "The request failed because of an unexpected error. Please try again."
+        exception.ToString()
     );
 
     /// <summary>
@@ -69,8 +63,7 @@ public static class UpstreamErrorClassifier
                 (int)HttpStatusCode.ServiceUnavailable,
                 UpstreamFailureCodes.VectorCollectionMissing,
                 "Knowledge base not available",
-                $"Vector collection '{missing.CollectionName}' was not found in Qdrant at {endpoints.QdrantUrl}. Run the ingestion tool to create and populate it.",
-                "The knowledge base has not been set up yet. Please try again later."
+                $"Vector collection '{missing.CollectionName}' was not found in Qdrant at {endpoints.QdrantUrl}. Run the ingestion tool to create and populate it."
             ),
             UpstreamDependencyException { Dependency: UpstreamDependency.Qdrant } wrapped => ClassifyQdrant(
                 wrapped.InnerException!,
@@ -102,23 +95,20 @@ public static class UpstreamErrorClassifier
                 (int)HttpStatusCode.BadGateway,
                 UpstreamFailureCodes.OllamaError,
                 "AI service error",
-                $"Ollama at {endpoints.OllamaUrl} returned 404 Not Found for model '{model}'. Check that Ollama:BaseUrl points to the Ollama API. ({inner.Message})",
-                DependencyError
+                $"Ollama at {endpoints.OllamaUrl} returned 404 Not Found for model '{model}'. Check that Ollama:BaseUrl points to the Ollama API. ({inner.Message})"
             ),
             _ when IsTimeout(inner) => Timeout("Ollama", endpoints.OllamaUrl),
             _ when IsConnectionFailure(inner) => new UpstreamFailure(
                 (int)HttpStatusCode.ServiceUnavailable,
                 UpstreamFailureCodes.OllamaUnreachable,
                 "AI service unavailable",
-                $"Could not reach Ollama at {endpoints.OllamaUrl}. Make sure Ollama is running (e.g. `docker compose up -d ollama`).",
-                TemporarilyUnavailable
+                $"Could not reach Ollama at {endpoints.OllamaUrl}. Make sure Ollama is running (e.g. `docker compose up -d ollama`)."
             ),
             _ => new UpstreamFailure(
                 (int)HttpStatusCode.BadGateway,
                 UpstreamFailureCodes.OllamaError,
                 "AI service error",
-                $"Ollama at {endpoints.OllamaUrl} returned an error for model '{model}': {inner.Message}",
-                DependencyError
+                $"Ollama at {endpoints.OllamaUrl} returned an error for model '{model}': {inner.Message}"
             ),
         };
 
@@ -135,8 +125,7 @@ public static class UpstreamErrorClassifier
                 (int)HttpStatusCode.ServiceUnavailable,
                 UpstreamFailureCodes.QdrantUnreachable,
                 "Knowledge base unavailable",
-                $"Could not reach Qdrant at {endpoints.QdrantUrl}. Make sure Qdrant is running (e.g. `docker compose up -d qdrant`).",
-                TemporarilyUnavailable
+                $"Could not reach Qdrant at {endpoints.QdrantUrl}. Make sure Qdrant is running (e.g. `docker compose up -d qdrant`)."
             );
         }
 
@@ -144,8 +133,7 @@ public static class UpstreamErrorClassifier
             (int)HttpStatusCode.BadGateway,
             UpstreamFailureCodes.QdrantError,
             "Knowledge base error",
-            $"Qdrant at {endpoints.QdrantUrl} returned an error for collection '{endpoints.Collection}': {inner.Message}",
-            DependencyError
+            $"Qdrant at {endpoints.QdrantUrl} returned an error for collection '{endpoints.Collection}': {inner.Message}"
         );
     }
 
@@ -154,8 +142,7 @@ public static class UpstreamErrorClassifier
             (int)HttpStatusCode.ServiceUnavailable,
             UpstreamFailureCodes.OllamaModelMissing,
             "AI model not available",
-            $"Ollama model '{model}' is not available at {endpoints.OllamaUrl}. Pull it with `docker compose exec ollama ollama pull {model}` (or `ollama pull {model}` for a host install).",
-            "The AI model is not available right now. Please try again later."
+            $"Ollama model '{model}' is not available at {endpoints.OllamaUrl}. Pull it with `docker compose exec ollama ollama pull {model}` (or `ollama pull {model}` for a host install)."
         );
 
     private static UpstreamFailure Timeout(string service, string url) =>
@@ -163,8 +150,7 @@ public static class UpstreamErrorClassifier
             (int)HttpStatusCode.ServiceUnavailable,
             UpstreamFailureCodes.UpstreamTimeout,
             "Upstream service timed out",
-            $"{service} at {url} did not respond in time. Try again shortly.",
-            TemporarilyUnavailable
+            $"{service} at {url} did not respond in time. Try again shortly."
         );
 
     // Ollama: `model "llama3.1:8b" not found, try pulling it first`.

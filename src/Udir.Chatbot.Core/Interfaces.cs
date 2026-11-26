@@ -33,11 +33,6 @@ public interface IChatService
     IAsyncEnumerable<string> StreamAsync(ChatRequest request, CancellationToken cancellationToken = default);
 }
 
-public interface IPiiScrubber
-{
-    string Scrub(string text);
-}
-
 public interface ITextChunker
 {
     IReadOnlyList<string> Chunk(string text);

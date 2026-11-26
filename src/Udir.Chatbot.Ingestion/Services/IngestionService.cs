@@ -11,7 +11,6 @@ public sealed class IngestionService(
     IConfiguration configuration,
     IOptions<IngestionSettings> options,
     ITextChunker chunker,
-    IPiiScrubber scrubber,
     IEmbeddingGenerator<string, Embedding<float>> embeddings,
     IVectorStore vectorStore,
     ILogger<IngestionService> logger)
@@ -28,7 +27,6 @@ public sealed class IngestionService(
         if (job.SourceType == IngestionSourceType.Url)
         {
             documents = await CrawlingHelper.CrawlAsync([job.Source],
-                                                        job.AllowedHost ?? _settings.AllowedHost,
                                                         !_settings.FollowLinks,
                                                         _settings.MaxPages);
 
@@ -42,7 +40,7 @@ public sealed class IngestionService(
             // Stored files carry unique names; use the original file name as the document title.
             documents =
             [
-                .. (await CrawlingHelper.ReadFilesAsync(job.StoredFilePath!, scrubber))
+                .. (await CrawlingHelper.ReadFilesAsync(job.StoredFilePath!))
                 .Select(document => document with { Title = job.Source })
             ];
 

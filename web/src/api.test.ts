@@ -4,7 +4,6 @@ import { normalizeSources, readErrorMessage, streamErrorMessage } from './api'
 const copy = {
   genericError: 'generic',
   invalidRequest: 'invalid',
-  tooManyRequests: 'too many',
   requestFailed: (status: number) => `failed ${status}`,
   errors: {
     vector_collection_missing: 'collection missing',
@@ -47,10 +46,6 @@ describe('readErrorMessage', () => {
     const response = new Response('<html>Bad Gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } })
     expect(await readErrorMessage(response, copy)).toEqual({ message: 'failed 502' })
   })
-
-  it('uses the too-many-requests message for an empty 429', async () => {
-    expect(await readErrorMessage(new Response(null, { status: 429 }), copy)).toEqual({ message: 'too many' })
-  })
 })
 
 describe('streamErrorMessage', () => {
@@ -66,7 +61,6 @@ describe('streamErrorMessage', () => {
 
   it('uses the status fallback when the event has no message', () => {
     expect(streamErrorMessage(JSON.stringify({ status: 503 }), copy)).toEqual({ message: 'failed 503' })
-    expect(streamErrorMessage(JSON.stringify({ status: 429 }), copy)).toEqual({ message: 'too many' })
   })
 
   it('uses the generic message for data that is not a problem object', () => {

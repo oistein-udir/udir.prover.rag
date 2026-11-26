@@ -32,7 +32,7 @@ public sealed class Retriever(IEmbeddingGenerator<string, Embedding<float>> embe
     }
 }
 
-public sealed class ChatService(IChatClient chatClient, IRetriever retriever, IPromptBuilder promptBuilder, IPiiScrubber scrubber, RuntimeOptions? runtime = null) : IChatService
+public sealed class ChatService(IChatClient chatClient, IRetriever retriever, IPromptBuilder promptBuilder, RuntimeOptions? runtime = null) : IChatService
 {
     private readonly RuntimeOptions _runtime = runtime ?? new RuntimeOptions();
 
@@ -40,10 +40,9 @@ public sealed class ChatService(IChatClient chatClient, IRetriever retriever, IP
 
     public async IAsyncEnumerable<string> StreamAsync(ChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var safeInput = scrubber.Scrub(request.Message);
-        var context = await retriever.RetrieveAsync(safeInput, cancellationToken);
+        var context = await retriever.RetrieveAsync(request.Message, cancellationToken);
         LastSources = context.Select(item => item.Chunk.Source).DistinctBy(source => source.Id).ToArray();
-        var prompt = promptBuilder.Build(safeInput, context, request.Language);
+        var prompt = promptBuilder.Build(request.Message, context, request.Language);
 
         var updates = chatClient.GetStreamingResponseAsync([new ChatMessage(ChatRole.System, prompt)], _runtime.ToChatOptions(), cancellationToken);
         await using var enumerator = updates.GetAsyncEnumerator(cancellationToken);

@@ -1,5 +1,8 @@
 #requires -Version 7.3
 
+# DISPOSABLE DEMO ONLY. This script deliberately exposes application and data resources anonymously and publishes secrets
+# (storage account key, Log Analytics shared key) to the console. Never use it for real data.
+
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
@@ -22,15 +25,11 @@ param(
 
     [string] $QdrantCollection = 'udir-praver',
 
-    [string] $AllowedIngestionHost = 'udir.no',
-
     [string] $OllamaImage = 'ollama/ollama:latest',
 
     [string] $QdrantImage = 'qdrant/qdrant:latest',
 
-    [string] $QdrantVmSize = 'Standard_D4s_v5',
-
-    [string] $IngestionOperatorObjectId
+    [string] $QdrantVmSize = 'Standard_D4s_v5'
 )
 
 Set-StrictMode -Version Latest
@@ -40,25 +39,18 @@ $ProgressPreference = 'SilentlyContinue'
 function Invoke-Az {
     param([Parameter(Mandatory)][string[]] $Arguments)
 
-    $displayArguments = [Collections.Generic.List[string]]::new()
-    $redactNext = $false
-    foreach ($argument in $Arguments) {
-        if ($redactNext) {
-            $displayArguments.Add('<redacted>')
-            $redactNext = $false
-            continue
-        }
-        $displayArguments.Add($argument)
-        $redactNext = $argument -match '(?i)(key|password|secret)$'
-    }
-    $displayCommand = "az $($displayArguments -join ' ')"
-    Write-Verbose $displayCommand
+    $displayCommand = "az $($Arguments -join ' ')"
+    Write-Host "+ $displayCommand" -ForegroundColor DarkGray
     $output = & az @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "Azure CLI failed with exit code $LASTEXITCODE while running: $displayCommand"
     }
 
-    return ($output -join "`n").Trim()
+    $text = ($output -join "`n").Trim()
+    if ($text) {
+        Write-Host $text
+    }
+    return $text
 }
 
 function Test-AzItem {
@@ -98,69 +90,6 @@ function Get-StableSuffix {
     $bytes = [Text.Encoding]::UTF8.GetBytes($Value)
     $hash = [Security.Cryptography.SHA256]::HashData($bytes)
     return ([Convert]::ToHexString($hash).Substring(0, 8)).ToLowerInvariant()
-}
-
-function Invoke-GraphPatch {
-    param(
-        [Parameter(Mandatory)][string] $ObjectId,
-        [Parameter(Mandatory)][hashtable] $Body
-    )
-
-    $tempFile = Join-Path ([IO.Path]::GetTempPath()) "udir-graph-$([Guid]::NewGuid()).json"
-    try {
-        $Body | ConvertTo-Json -Depth 20 | Set-Content -Path $tempFile -Encoding utf8
-        [void](Invoke-Az -Arguments @(
-            'rest', '--method', 'PATCH',
-            '--uri', "https://graph.microsoft.com/v1.0/applications/$ObjectId",
-            '--headers', 'Content-Type=application/json',
-            '--body', "@$tempFile",
-            '--output', 'none', '--only-show-errors'
-        ))
-    }
-    finally {
-        Remove-Item -Path $tempFile -Force -ErrorAction SilentlyContinue
-    }
-}
-
-function Get-OrCreateEntraApplication {
-    param(
-        [Parameter(Mandatory)][string] $DisplayName,
-        [Parameter(Mandatory)][string] $ResourceGroupTag
-    )
-
-    $taggedAppId = Invoke-Az -Arguments @(
-        'group', 'show', '--name', $ResourceGroup,
-        '--query', "tags.$ResourceGroupTag", '--output', 'tsv', '--only-show-errors'
-    )
-
-    if ($taggedAppId) {
-        $taggedMatches = @((Invoke-Az -Arguments @(
-            'ad', 'app', 'list', '--app-id', $taggedAppId, '--output', 'json', '--only-show-errors'
-        ) | ConvertFrom-Json))
-        if ($taggedMatches.Count -eq 1) {
-            return $taggedMatches[0]
-        }
-    }
-
-    $matches = @((Invoke-Az -Arguments @(
-        'ad', 'app', 'list', '--display-name', $DisplayName, '--output', 'json', '--only-show-errors'
-    ) | ConvertFrom-Json) | Where-Object { $_.displayName -eq $DisplayName })
-
-    if ($matches.Count -gt 0) {
-        throw "An untracked Entra application is named '$DisplayName'. Tag the resource group with $ResourceGroupTag=<appId>, rename it, or remove it before rerunning."
-    }
-
-    Write-Host "Creating Entra application $DisplayName..."
-    $application = Invoke-Az -Arguments @(
-        'ad', 'app', 'create', '--display-name', $DisplayName,
-        '--sign-in-audience', 'AzureADMyOrg', '--output', 'json', '--only-show-errors'
-    ) | ConvertFrom-Json
-
-    [void](Invoke-Az -Arguments @(
-        'group', 'update', '--name', $ResourceGroup,
-        '--set', "tags.$ResourceGroupTag=$($application.appId)", '--output', 'none', '--only-show-errors'
-    ))
-    return $application
 }
 
 function Set-ContainerAppVolume {
@@ -248,7 +177,7 @@ function Ensure-ContainerApp {
         [Parameter(Mandatory)][int] $MaxReplicas,
         [Parameter(Mandatory)][string] $WorkloadProfile,
         [string[]] $EnvironmentVariables = @(),
-        [switch] $SystemIdentity,
+        [string[]] $RemoveEnvironmentVariables = @(),
         [switch] $PreserveExistingImage
     )
 
@@ -261,7 +190,8 @@ function Ensure-ContainerApp {
             'containerapp', 'create', '--name', $AppName, '--resource-group', $ResourceGroup,
             '--environment', $environmentName, '--container-name', $ContainerName,
             '--image', $Image, '--ingress', $Ingress, '--target-port', $TargetPort.ToString(),
-            '--transport', 'http', '--cpu', $Cpu.ToString([Globalization.CultureInfo]::InvariantCulture),
+            '--transport', 'http', '--allow-insecure',
+            '--cpu', $Cpu.ToString([Globalization.CultureInfo]::InvariantCulture),
             '--memory', $Memory, '--min-replicas', $MinReplicas.ToString(),
             '--max-replicas', $MaxReplicas.ToString(), '--workload-profile-name', $WorkloadProfile,
             '--revisions-mode', 'single', '--output', 'none', '--only-show-errors'
@@ -269,9 +199,6 @@ function Ensure-ContainerApp {
         if ($EnvironmentVariables.Count -gt 0) {
             $arguments += '--env-vars'
             $arguments += $EnvironmentVariables
-        }
-        if ($SystemIdentity) {
-            $arguments += '--system-assigned'
         }
         [void](Invoke-Az -Arguments $arguments)
         return
@@ -281,55 +208,140 @@ function Ensure-ContainerApp {
         'containerapp', 'update', '--name', $AppName, '--resource-group', $ResourceGroup,
         '--container-name', $ContainerName, '--workload-profile-name', $WorkloadProfile,
         '--cpu', $Cpu.ToString([Globalization.CultureInfo]::InvariantCulture), '--memory', $Memory,
-        '--min-replicas', $MinReplicas.ToString(), '--max-replicas', $MaxReplicas.ToString(),
-        '--output', 'none', '--only-show-errors'
+        '--min-replicas', $MinReplicas.ToString(), '--max-replicas', $MaxReplicas.ToString()
     )
     if (-not $PreserveExistingImage) {
         $arguments += @('--image', $Image)
+    }
+    if ($RemoveEnvironmentVariables.Count -gt 0) {
+        $arguments += '--remove-env-vars'
+        $arguments += $RemoveEnvironmentVariables
     }
     if ($EnvironmentVariables.Count -gt 0) {
         $arguments += '--set-env-vars'
         $arguments += $EnvironmentVariables
     }
+    $arguments += @('--output', 'none', '--only-show-errors')
     [void](Invoke-Az -Arguments $arguments)
 
     [void](Invoke-Az -Arguments @(
         'containerapp', 'ingress', 'update', '--name', $AppName, '--resource-group', $ResourceGroup,
         '--type', $Ingress, '--target-port', $TargetPort.ToString(), '--transport', 'http',
+        '--allow-insecure', '--output', 'none', '--only-show-errors'
+    ))
+}
+
+function Set-ContainerAppWideOpen {
+    param([Parameter(Mandatory)][string] $AppName)
+
+    Write-Host "Opening Container App $AppName to anonymous public access..."
+
+    # Easy Auth: disable, allow anonymous, do not require HTTPS, no token store.
+    [void](Invoke-Az -Arguments @(
+        'containerapp', 'auth', 'update', '--name', $AppName, '--resource-group', $ResourceGroup,
+        '--enabled', 'false', '--unauthenticated-client-action', 'AllowAnonymous',
+        '--require-https', 'false', '--token-store', 'false', '--yes',
         '--output', 'none', '--only-show-errors'
     ))
 
-    if ($SystemIdentity) {
-        [void](Invoke-Az -Arguments @(
-            'containerapp', 'identity', 'assign', '--name', $AppName, '--resource-group', $ResourceGroup,
-            '--system-assigned', '--output', 'none', '--only-show-errors'
-        ))
-    }
-}
-
-function Ensure-AcrPull {
-    param([Parameter(Mandatory)][string] $AppName)
-
-    $principalId = Invoke-Az -Arguments @(
-        'containerapp', 'identity', 'show', '--name', $AppName, '--resource-group', $ResourceGroup,
-        '--query', 'principalId', '--output', 'tsv', '--only-show-errors'
+    # Remove all ingress IP access restrictions (read names via show, then remove each by rule name).
+    $restrictionJson = Invoke-Az -Arguments @(
+        'containerapp', 'show', '--name', $AppName, '--resource-group', $ResourceGroup,
+        '--query', 'properties.configuration.ingress.ipSecurityRestrictions[].name',
+        '--output', 'json', '--only-show-errors'
     )
-    $assignmentCount = Invoke-Az -Arguments @(
-        'role', 'assignment', 'list', '--assignee-object-id', $principalId, '--scope', $acrId,
-        '--role', 'AcrPull', '--query', 'length(@)', '--output', 'tsv', '--only-show-errors'
-    )
-    if ([int]$assignmentCount -eq 0) {
+    $restrictionNames = @($restrictionJson | ConvertFrom-Json | Where-Object { $_ })
+    foreach ($ruleName in $restrictionNames) {
         [void](Invoke-Az -Arguments @(
-            'role', 'assignment', 'create', '--assignee-object-id', $principalId,
-            '--assignee-principal-type', 'ServicePrincipal', '--role', 'AcrPull', '--scope', $acrId,
+            'containerapp', 'ingress', 'access-restriction', 'remove', '--name', $AppName,
+            '--resource-group', $ResourceGroup, '--rule-name', [string]$ruleName,
             '--output', 'none', '--only-show-errors'
         ))
     }
 
+    # Wildcard CORS. Credentials stay false (wildcard origins are incompatible with credentials).
     [void](Invoke-Az -Arguments @(
-        'containerapp', 'registry', 'set', '--name', $AppName, '--resource-group', $ResourceGroup,
-        '--server', $acrLoginServer, '--identity', 'system', '--output', 'none', '--only-show-errors'
+        'containerapp', 'ingress', 'cors', 'enable', '--name', $AppName, '--resource-group', $ResourceGroup,
+        '--allowed-origins', '*', '--allowed-methods', '*', '--allowed-headers', '*', '--expose-headers', '*',
+        '--max-age', '86400', '--allow-credentials', 'false', '--output', 'none', '--only-show-errors'
     ))
+
+    # Clear any client-certificate requirement on ingress (ARM property; no first-class CLI flag).
+    $containerAppUrl = "https://management.azure.com/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.App/containerApps/${AppName}?api-version=2024-03-01"
+    [void](Invoke-Az -Arguments @(
+        'rest', '--method', 'patch', '--url', $containerAppUrl,
+        '--body', '{"properties":{"configuration":{"ingress":{"clientCertificateMode":"ignore"}}}}',
+        '--output', 'none', '--only-show-errors'
+    ))
+}
+
+function Remove-ContainerAppAcrPullConfig {
+    param([Parameter(Mandatory)][string] $AppName)
+
+    # Migration cleanup only: removes registry credentials, AcrPull grants, and identities left by older secure deployments.
+    # Idempotent: every step is skipped when its target is absent. Nothing here creates identities or role assignments.
+    $registries = @(Invoke-Az -Arguments @(
+        'containerapp', 'registry', 'list', '--name', $AppName, '--resource-group', $ResourceGroup,
+        '--output', 'json', '--only-show-errors'
+    ) | ConvertFrom-Json | Where-Object { $_.server -eq $acrLoginServer })
+
+    $registryIdentity = if ($registries.Count -gt 0) { [string]$registries[0].identity } else { '' }
+
+    $identityJson = Invoke-Az -Arguments @(
+        'containerapp', 'show', '--name', $AppName, '--resource-group', $ResourceGroup,
+        '--query', '{type:identity.type,principalId:identity.principalId,userAssignedIdentities:identity.userAssignedIdentities}', '--output', 'json', '--only-show-errors'
+    )
+    $identity = $identityJson | ConvertFrom-Json
+    $principalId = if ($identity) { [string]$identity.principalId } else { '' }
+    $hasSystemIdentity = [bool]($identity -and $identity.type -match 'SystemAssigned')
+
+    if ($registries.Count -gt 0) {
+        Write-Host "Removing legacy registry credentials for $acrLoginServer from $AppName..."
+        [void](Invoke-Az -Arguments @(
+            'containerapp', 'registry', 'remove', '--name', $AppName, '--resource-group', $ResourceGroup,
+            '--server', $acrLoginServer, '--output', 'none', '--only-show-errors'
+        ))
+    }
+
+    if ($principalId) {
+        $acrId = Invoke-Az -Arguments @(
+            'acr', 'show', '--name', $acrName, '--resource-group', $ResourceGroup,
+            '--query', 'id', '--output', 'tsv', '--only-show-errors'
+        )
+        $hasAcrPull = Test-AzItem -Arguments @(
+            'role', 'assignment', 'list', '--assignee-object-id', $principalId, '--scope', $acrId, '--role', 'AcrPull'
+        ) -Query 'length(@)'
+        if ($hasAcrPull) {
+            Write-Host "Removing legacy AcrPull assignment for $AppName on $acrName..."
+            [void](Invoke-Az -Arguments @(
+                'role', 'assignment', 'delete', '--assignee-object-id', $principalId, '--scope', $acrId,
+                '--role', 'AcrPull', '--output', 'none', '--only-show-errors'
+            ))
+        }
+    }
+
+    if ($hasSystemIdentity) {
+        Write-Host "Removing legacy system-assigned identity from $AppName..."
+        [void](Invoke-Az -Arguments @(
+            'containerapp', 'identity', 'remove', '--name', $AppName, '--resource-group', $ResourceGroup,
+            '--system-assigned', '--output', 'none', '--only-show-errors'
+        ))
+    }
+
+    # Only a user-assigned identity that the registry entry actually referenced is removed; the identity resource itself is kept.
+    $userIdentityIds = if ($identity -and $identity.userAssignedIdentities) {
+        @($identity.userAssignedIdentities.PSObject.Properties.Name)
+    } else {
+        @()
+    }
+    $legacyUserIdentity = @($userIdentityIds | Where-Object { $registryIdentity -and $_ -ieq $registryIdentity })
+    if ($legacyUserIdentity.Count -gt 0) {
+        Write-Host "Removing legacy user-assigned identity from $AppName..."
+        [void](Invoke-Az -Arguments @(
+            'containerapp', 'identity', 'remove', '--name', $AppName, '--resource-group', $ResourceGroup,
+            '--user-assigned', $legacyUserIdentity[0], '--output', 'none', '--only-show-errors'
+        ))
+    }
 }
 
 if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
@@ -339,12 +351,6 @@ if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
 [void](Invoke-Az -Arguments @('account', 'show', '--output', 'none', '--only-show-errors'))
 
 [void](Invoke-Az -Arguments @('account', 'set', '--subscription', $SubscriptionId, '--output', 'none', '--only-show-errors'))
-$tenantId = Invoke-Az -Arguments @('account', 'show', '--query', 'tenantId', '--output', 'tsv', '--only-show-errors')
-if (-not $IngestionOperatorObjectId) {
-    $IngestionOperatorObjectId = Invoke-Az -Arguments @(
-        'ad', 'signed-in-user', 'show', '--query', 'id', '--output', 'tsv', '--only-show-errors'
-    )
-}
 
 Write-Host 'Installing or updating the Azure Container Apps CLI extension...'
 [void](Invoke-Az -Arguments @('extension', 'add', '--name', 'containerapp', '--upgrade', '--output', 'none', '--only-show-errors'))
@@ -366,7 +372,9 @@ $compactPrefix = $NamePrefix.Replace('-', '')
 $environmentName = "$NamePrefix-env"
 $workspaceName = "$NamePrefix-logs"
 $acrName = "$compactPrefix${suffix}acr"
-$storageAccountName = "$compactPrefix${suffix}st"
+# Storage names are 3-24 lowercase alphanumerics: truncate the compact prefix to 14 chars so that 14 + 8 (suffix) + 2 ("st") <= 24.
+$storageCompactPrefix = $compactPrefix.Substring(0, [Math]::Min(14, $compactPrefix.Length))
+$storageAccountName = "$storageCompactPrefix${suffix}st"
 $apiName = "$NamePrefix-api"
 $ingestionName = "$NamePrefix-ingestion"
 $ollamaName = "$NamePrefix-ollama"
@@ -375,6 +383,7 @@ $vnetName = "$NamePrefix-vnet"
 $qdrantNsgName = "$NamePrefix-qdrant-nsg"
 $natGatewayName = "$NamePrefix-nat"
 $natPublicIpName = "$NamePrefix-nat-pip"
+$qdrantPublicIpName = "$NamePrefix-qdrant-pip"
 $ollamaStorageName = 'ollama-data'
 $ingestionStorageName = 'ingestion-data'
 $placeholderImage = 'mcr.microsoft.com/dotnet/samples:aspnetapp'
@@ -428,26 +437,22 @@ if (-not $acrExists) {
     Write-Host "Creating Azure Container Registry $acrName..."
     [void](Invoke-Az -Arguments @(
         'acr', 'create', '--name', $acrName, '--resource-group', $ResourceGroup,
-        '--location', $Location, '--sku', 'Basic', '--admin-enabled', 'false',
-        '--role-assignment-mode', 'rbac',
+        '--location', $Location, '--sku', 'Standard', '--admin-enabled', 'true',
+        '--public-network-enabled', 'true',
         '--output', 'none', '--only-show-errors'
     ))
 }
-$acrId = Invoke-Az -Arguments @(
-    'acr', 'show', '--name', $acrName, '--resource-group', $ResourceGroup,
-    '--query', 'id', '--output', 'tsv', '--only-show-errors'
-)
+# Anonymous pull is applied via update (not create) so fresh and existing registries converge.
+[void](Invoke-Az -Arguments @(
+    'acr', 'update', '--name', $acrName, '--resource-group', $ResourceGroup,
+    '--sku', 'Standard', '--anonymous-pull-enabled', 'true', '--public-network-enabled', 'true',
+    '--admin-enabled', 'true',
+    '--output', 'none', '--only-show-errors'
+))
 $acrLoginServer = Invoke-Az -Arguments @(
     'acr', 'show', '--name', $acrName, '--resource-group', $ResourceGroup,
     '--query', 'loginServer', '--output', 'tsv', '--only-show-errors'
 )
-$acrRoleMode = Invoke-Az -Arguments @(
-    'acr', 'show', '--name', $acrName, '--resource-group', $ResourceGroup,
-    '--query', 'roleAssignmentMode', '--output', 'tsv', '--only-show-errors'
-)
-if ($acrRoleMode -and $acrRoleMode -ne 'rbac') {
-    throw "Existing registry '$acrName' uses '$acrRoleMode' authorization. This script requires RBAC mode for the AcrPull role."
-}
 
 $storageExists = Test-AzItem -Arguments @('storage', 'account', 'list', '--resource-group', $ResourceGroup) `
     -Query "[?name=='$storageAccountName'] | length(@)"
@@ -463,11 +468,19 @@ if (-not $storageExists) {
     [void](Invoke-Az -Arguments @(
         'storage', 'account', 'create', '--name', $storageAccountName,
         '--resource-group', $ResourceGroup, '--location', $Location,
-        '--kind', 'StorageV2', '--sku', 'Standard_LRS', '--https-only', 'true',
-        '--min-tls-version', 'TLS1_2', '--allow-blob-public-access', 'false',
+        '--kind', 'StorageV2', '--sku', 'Standard_LRS', '--https-only', 'false',
+        '--min-tls-version', 'TLS1_0', '--allow-blob-public-access', 'true',
+        '--allow-shared-key-access', 'true', '--public-network-access', 'Enabled',
+        '--default-action', 'Allow',
         '--output', 'none', '--only-show-errors'
     ))
 }
+[void](Invoke-Az -Arguments @(
+    'storage', 'account', 'update', '--name', $storageAccountName, '--resource-group', $ResourceGroup,
+    '--https-only', 'false', '--min-tls-version', 'TLS1_0', '--allow-blob-public-access', 'true',
+    '--allow-shared-key-access', 'true', '--public-network-access', 'Enabled', '--default-action', 'Allow',
+    '--output', 'none', '--only-show-errors'
+))
 $storageKey = Invoke-Az -Arguments @(
     'storage', 'account', 'keys', 'list', '--account-name', $storageAccountName,
     '--resource-group', $ResourceGroup, '--query', '[0].value', '--output', 'tsv', '--only-show-errors'
@@ -477,10 +490,11 @@ $storageKey = Invoke-Az -Arguments @(
     '--account-key', $storageKey, '--static-website', '--index-document', 'index.html',
     '--404-document', 'index.html', '--output', 'none', '--only-show-errors'
 ))
-$frontendUrl = (Invoke-Az -Arguments @(
+# Static website endpoint is served over HTTP as well when secure transfer is disabled; we print the http:// form.
+$frontendUrl = ((Invoke-Az -Arguments @(
     'storage', 'account', 'show', '--name', $storageAccountName, '--resource-group', $ResourceGroup,
     '--query', 'primaryEndpoints.web', '--output', 'tsv', '--only-show-errors'
-)).TrimEnd('/')
+)).TrimEnd('/')) -replace '^https://', 'http://'
 
 $shares = @(
     @{ Name = $ollamaStorageName; Quota = 512 },
@@ -511,24 +525,6 @@ if (-not $vnetExists) {
         '--output', 'none', '--only-show-errors'
     ))
 }
-$containerAppsSubnetExists = Test-AzItem -Arguments @(
-    'network', 'vnet', 'subnet', 'list', '--vnet-name', $vnetName, '--resource-group', $ResourceGroup
-) -Query "[?name=='container-apps'] | length(@)"
-if (-not $containerAppsSubnetExists) {
-    [void](Invoke-Az -Arguments @(
-        'network', 'vnet', 'subnet', 'create', '--name', 'container-apps',
-        '--vnet-name', $vnetName, '--resource-group', $ResourceGroup,
-        '--address-prefixes', '10.20.0.0/23', '--delegations', 'Microsoft.App/environments',
-        '--output', 'none', '--only-show-errors'
-    ))
-}
-else {
-    [void](Invoke-Az -Arguments @(
-        'network', 'vnet', 'subnet', 'update', '--name', 'container-apps',
-        '--vnet-name', $vnetName, '--resource-group', $ResourceGroup,
-        '--delegations', 'Microsoft.App/environments', '--output', 'none', '--only-show-errors'
-    ))
-}
 $qdrantSubnetExists = Test-AzItem -Arguments @(
     'network', 'vnet', 'subnet', 'list', '--vnet-name', $vnetName, '--resource-group', $ResourceGroup
 ) -Query "[?name=='qdrant'] | length(@)"
@@ -539,37 +535,45 @@ if (-not $qdrantSubnetExists) {
         '--address-prefixes', '10.20.4.0/24', '--output', 'none', '--only-show-errors'
     ))
 }
-$containerAppsSubnetId = Invoke-Az -Arguments @(
-    'network', 'vnet', 'subnet', 'show', '--name', 'container-apps',
-    '--vnet-name', $vnetName, '--resource-group', $ResourceGroup,
-    '--query', 'id', '--output', 'tsv', '--only-show-errors'
-)
+# Detach the qdrant subnet from any NAT gateway, NSG, or route table (literal 'null' clears the association).
+[void](Invoke-Az -Arguments @(
+    'network', 'vnet', 'subnet', 'update', '--name', 'qdrant', '--vnet-name', $vnetName,
+    '--resource-group', $ResourceGroup, '--nat-gateway', 'null', '--network-security-group', 'null',
+    '--route-table', 'null', '--output', 'none', '--only-show-errors'
+))
 
+# Remove the legacy NAT gateway and its public IP now that nothing references them.
+$natGatewayExists = Test-AzItem -Arguments @('network', 'nat', 'gateway', 'list', '--resource-group', $ResourceGroup) `
+    -Query "[?name=='$natGatewayName'] | length(@)"
+if ($natGatewayExists) {
+    Write-Host "Deleting legacy NAT gateway $natGatewayName..."
+    [void](Invoke-Az -Arguments @(
+        'network', 'nat', 'gateway', 'delete', '--name', $natGatewayName,
+        '--resource-group', $ResourceGroup, '--output', 'none', '--only-show-errors'
+    ))
+}
 $natPublicIpExists = Test-AzItem -Arguments @('network', 'public-ip', 'list', '--resource-group', $ResourceGroup) `
     -Query "[?name=='$natPublicIpName'] | length(@)"
-if (-not $natPublicIpExists) {
+if ($natPublicIpExists) {
+    Write-Host "Deleting legacy NAT public IP $natPublicIpName..."
     [void](Invoke-Az -Arguments @(
-        'network', 'public-ip', 'create', '--name', $natPublicIpName, '--resource-group', $ResourceGroup,
+        'network', 'public-ip', 'delete', '--name', $natPublicIpName,
+        '--resource-group', $ResourceGroup, '--output', 'none', '--only-show-errors'
+    ))
+}
+
+$qdrantPublicIpExists = Test-AzItem -Arguments @('network', 'public-ip', 'list', '--resource-group', $ResourceGroup) `
+    -Query "[?name=='$qdrantPublicIpName'] | length(@)"
+if (-not $qdrantPublicIpExists) {
+    Write-Host "Creating Standard static public IP $qdrantPublicIpName..."
+    [void](Invoke-Az -Arguments @(
+        'network', 'public-ip', 'create', '--name', $qdrantPublicIpName, '--resource-group', $ResourceGroup,
         '--location', $Location, '--sku', 'Standard', '--allocation-method', 'Static',
         '--output', 'none', '--only-show-errors'
     ))
 }
-$natGatewayExists = Test-AzItem -Arguments @('network', 'nat', 'gateway', 'list', '--resource-group', $ResourceGroup) `
-    -Query "[?name=='$natGatewayName'] | length(@)"
-if (-not $natGatewayExists) {
-    [void](Invoke-Az -Arguments @(
-        'network', 'nat', 'gateway', 'create', '--name', $natGatewayName,
-        '--resource-group', $ResourceGroup, '--location', $Location,
-        '--public-ip-addresses', $natPublicIpName, '--idle-timeout', '10',
-        '--output', 'none', '--only-show-errors'
-    ))
-}
-[void](Invoke-Az -Arguments @(
-    'network', 'vnet', 'subnet', 'update', '--name', 'qdrant', '--vnet-name', $vnetName,
-    '--resource-group', $ResourceGroup, '--nat-gateway', $natGatewayName,
-    '--output', 'none', '--only-show-errors'
-))
 
+# Standard public IPs need an NSG on the NIC. One allow-everything inbound rule; drop the old custom rules.
 $nsgExists = Test-AzItem -Arguments @('network', 'nsg', 'list', '--resource-group', $ResourceGroup) `
     -Query "[?name=='$qdrantNsgName'] | length(@)"
 if (-not $nsgExists) {
@@ -578,61 +582,87 @@ if (-not $nsgExists) {
         '--location', $Location, '--output', 'none', '--only-show-errors'
     ))
 }
-$qdrantRuleExists = Test-AzItem -Arguments @(
-    'network', 'nsg', 'rule', 'list', '--nsg-name', $qdrantNsgName, '--resource-group', $ResourceGroup
-) -Query "[?name=='AllowQdrantFromVnet'] | length(@)"
-if (-not $qdrantRuleExists) {
-    [void](Invoke-Az -Arguments @(
-        'network', 'nsg', 'rule', 'create', '--name', 'AllowQdrantFromVnet',
-        '--nsg-name', $qdrantNsgName, '--resource-group', $ResourceGroup,
-        '--priority', '100', '--access', 'Allow', '--protocol', 'Tcp', '--direction', 'Inbound',
-        '--source-address-prefixes', 'VirtualNetwork', '--source-port-ranges', '*',
-        '--destination-address-prefixes', '*', '--destination-port-ranges', '6333',
-        '--output', 'none', '--only-show-errors'
-    ))
+foreach ($oldRule in @('AllowQdrantFromVnet', 'DenyOtherVnetInbound')) {
+    $oldRuleExists = Test-AzItem -Arguments @(
+        'network', 'nsg', 'rule', 'list', '--nsg-name', $qdrantNsgName, '--resource-group', $ResourceGroup
+    ) -Query "[?name=='$oldRule'] | length(@)"
+    if ($oldRuleExists) {
+        [void](Invoke-Az -Arguments @(
+            'network', 'nsg', 'rule', 'delete', '--name', $oldRule, '--nsg-name', $qdrantNsgName,
+            '--resource-group', $ResourceGroup, '--output', 'none', '--only-show-errors'
+        ))
+    }
 }
-$qdrantDenyRuleExists = Test-AzItem -Arguments @(
+$allowAllRuleExists = Test-AzItem -Arguments @(
     'network', 'nsg', 'rule', 'list', '--nsg-name', $qdrantNsgName, '--resource-group', $ResourceGroup
-) -Query "[?name=='DenyOtherVnetInbound'] | length(@)"
-if (-not $qdrantDenyRuleExists) {
-    [void](Invoke-Az -Arguments @(
-        'network', 'nsg', 'rule', 'create', '--name', 'DenyOtherVnetInbound',
-        '--nsg-name', $qdrantNsgName, '--resource-group', $ResourceGroup,
-        '--priority', '110', '--access', 'Deny', '--protocol', '*', '--direction', 'Inbound',
-        '--source-address-prefixes', 'VirtualNetwork', '--source-port-ranges', '*',
-        '--destination-address-prefixes', '*', '--destination-port-ranges', '*',
-        '--output', 'none', '--only-show-errors'
-    ))
+) -Query "[?name=='AllowEverythingInbound'] | length(@)"
+$allowAllRuleArguments = @(
+    '--nsg-name', $qdrantNsgName, '--resource-group', $ResourceGroup,
+    '--priority', '100', '--access', 'Allow', '--protocol', '*', '--direction', 'Inbound',
+    '--source-address-prefixes', '*', '--source-port-ranges', '*',
+    '--destination-address-prefixes', '*', '--destination-port-ranges', '*',
+    '--output', 'none', '--only-show-errors'
+)
+if ($allowAllRuleExists) {
+    [void](Invoke-Az -Arguments (@('network', 'nsg', 'rule', 'update', '--name', 'AllowEverythingInbound') + $allowAllRuleArguments))
+}
+else {
+    [void](Invoke-Az -Arguments (@('network', 'nsg', 'rule', 'create', '--name', 'AllowEverythingInbound') + $allowAllRuleArguments))
 }
 
-if ($QdrantImage -notmatch '^[a-zA-Z0-9._/:@-]+$') {
-    throw 'QdrantImage contains characters that cannot safely be placed in cloud-init.'
-}
 $qdrantVmExists = Test-AzItem -Arguments @('vm', 'list', '--resource-group', $ResourceGroup) `
     -Query "[?name=='$qdrantName'] | length(@)"
 if (-not $qdrantVmExists) {
     Write-Host "Creating Qdrant VM $qdrantName with managed-disk storage..."
-    $noPublicIpValue = if ($IsWindows) { '""' } else { '' }
     [void](Invoke-Az -Arguments @(
         'vm', 'create', '--name', $qdrantName, '--resource-group', $ResourceGroup,
         '--location', $Location, '--image', 'Ubuntu2204', '--size', $QdrantVmSize,
         '--vnet-name', $vnetName, '--subnet', 'qdrant', '--nsg', $qdrantNsgName,
-        '--nsg-rule', 'NONE', '--public-ip-address', $noPublicIpValue, '--admin-username', 'azureuser',
+        '--nsg-rule', 'NONE', '--public-ip-address', $qdrantPublicIpName, '--admin-username', 'azureuser',
         '--generate-ssh-keys', '--os-disk-size-gb', '128', '--storage-sku', 'Premium_LRS',
         '--output', 'none', '--only-show-errors'
     ))
 }
-Write-Host 'Installing or refreshing Qdrant on its private VM...'
-$qdrantBootstrap = "set -eu; export DEBIAN_FRONTEND=noninteractive; if ! command -v docker >/dev/null 2>&1; then apt-get update; apt-get install -y docker.io; fi; systemctl enable --now docker; mkdir -p /var/lib/qdrant; docker pull '$QdrantImage'; docker rm -f qdrant >/dev/null 2>&1 || true; docker run --detach --name qdrant --restart unless-stopped --publish 6333:6333 --volume /var/lib/qdrant:/qdrant/storage '$QdrantImage'; for i in `$(seq 1 30); do curl --fail --silent http://localhost:6333/readyz >/dev/null && exit 0; sleep 2; done; docker logs qdrant; exit 1"
+
+# Attach the Standard static public IP to the VM's primary NIC (covers new and pre-existing VMs).
+$qdrantNicId = Invoke-Az -Arguments @(
+    'vm', 'show', '--name', $qdrantName, '--resource-group', $ResourceGroup,
+    '--query', 'networkProfile.networkInterfaces[0].id', '--output', 'tsv', '--only-show-errors'
+)
+$qdrantNicName = $qdrantNicId.Split('/')[-1]
+$qdrantIpConfigName = Invoke-Az -Arguments @(
+    'network', 'nic', 'show', '--name', $qdrantNicName, '--resource-group', $ResourceGroup,
+    '--query', 'ipConfigurations[0].name', '--output', 'tsv', '--only-show-errors'
+)
 [void](Invoke-Az -Arguments @(
-    'vm', 'run-command', 'invoke', '--name', $qdrantName, '--resource-group', $ResourceGroup,
-    '--command-id', 'RunShellScript', '--scripts', $qdrantBootstrap,
+    'network', 'nic', 'update', '--name', $qdrantNicName, '--resource-group', $ResourceGroup,
+    '--network-security-group', $qdrantNsgName, '--output', 'none', '--only-show-errors'
+))
+[void](Invoke-Az -Arguments @(
+    'network', 'nic', 'ip-config', 'update', '--name', $qdrantIpConfigName, '--nic-name', $qdrantNicName,
+    '--resource-group', $ResourceGroup, '--public-ip-address', $qdrantPublicIpName,
     '--output', 'none', '--only-show-errors'
 ))
-$qdrantPrivateIp = Invoke-Az -Arguments @(
-    'vm', 'list-ip-addresses', '--name', $qdrantName, '--resource-group', $ResourceGroup,
-    '--query', '[0].virtualMachine.network.privateIpAddresses[0]', '--output', 'tsv', '--only-show-errors'
+
+$qdrantPublicIp = Invoke-Az -Arguments @(
+    'network', 'public-ip', 'show', '--name', $qdrantPublicIpName, '--resource-group', $ResourceGroup,
+    '--query', 'ipAddress', '--output', 'tsv', '--only-show-errors'
 )
+
+Write-Host 'Installing or refreshing Qdrant on its VM...'
+$qdrantReadySentinel = "QDRANT_READY_$([Guid]::NewGuid().ToString('N'))"
+# $qdrantImage is supplied via --parameters and referenced quoted; it is never interpolated into the script text.
+$qdrantBootstrap = 'set -eu; export DEBIAN_FRONTEND=noninteractive; if ! command -v docker >/dev/null 2>&1; then apt-get update; apt-get install -y docker.io; fi; if ! command -v curl >/dev/null 2>&1; then apt-get update; apt-get install -y curl; fi; systemctl enable --now docker; mkdir -p /var/lib/qdrant; docker pull "$qdrantImage"; docker rm -f qdrant >/dev/null 2>&1 || true; docker run --detach --name qdrant --restart unless-stopped --env RUST_LOG=trace --publish 6333:6333 --volume /var/lib/qdrant:/qdrant/storage "$qdrantImage"; for i in $(seq 1 30); do if curl --fail --silent http://localhost:6333/readyz >/dev/null; then echo __QDRANT_READY_SENTINEL__; exit 0; fi; sleep 2; done; docker logs qdrant; exit 1'.Replace('__QDRANT_READY_SENTINEL__', $qdrantReadySentinel)
+$qdrantRunOutput = Invoke-Az -Arguments @(
+    'vm', 'run-command', 'invoke', '--name', $qdrantName, '--resource-group', $ResourceGroup,
+    '--command-id', 'RunShellScript', '--scripts', $qdrantBootstrap,
+    '--parameters', "qdrantImage=$QdrantImage",
+    '--output', 'json', '--only-show-errors'
+)
+if ($qdrantRunOutput -notmatch [regex]::Escape($qdrantReadySentinel)) {
+    throw "Qdrant bootstrap on '$qdrantName' did not report readiness (sentinel '$qdrantReadySentinel' missing). See the run-command output above."
+}
+$qdrantUrl = "http://${qdrantPublicIp}:6333"
 
 $environmentExists = Test-AzItem -Arguments @('containerapp', 'env', 'list', '--resource-group', $ResourceGroup) `
     -Query "[?name=='$environmentName'] | length(@)"
@@ -641,27 +671,17 @@ if (-not $environmentExists) {
     [void](Invoke-Az -Arguments @(
         'containerapp', 'env', 'create', '--name', $environmentName,
         '--resource-group', $ResourceGroup, '--location', $Location,
-        '--infrastructure-subnet-resource-id', $containerAppsSubnetId,
         '--enable-workload-profiles', 'true', '--logs-destination', 'log-analytics',
         '--logs-workspace-id', $workspaceCustomerId, '--logs-workspace-key', $workspaceKey,
         '--output', 'none', '--only-show-errors'
     ))
 }
-else {
-    $existingSubnetId = Invoke-Az -Arguments @(
-        'containerapp', 'env', 'show', '--name', $environmentName, '--resource-group', $ResourceGroup,
-        '--query', 'properties.vnetConfiguration.infrastructureSubnetId', '--output', 'tsv', '--only-show-errors'
-    )
-    if ($existingSubnetId -ne $containerAppsSubnetId) {
-        throw "Existing Container Apps environment '$environmentName' is not attached to the expected subnet. It cannot reach the private Qdrant VM."
-    }
-}
 
-$cpuProfiles = @((Invoke-Az -Arguments @(
-    'containerapp', 'env', 'workload-profile', 'list', '--name', $environmentName,
-    '--resource-group', $ResourceGroup, '--output', 'json', '--only-show-errors'
-) | ConvertFrom-Json) | Where-Object { $_.name -eq 'cpu' })
-if ($cpuProfiles.Count -eq 0) {
+$existingCpuProfileType = Invoke-Az -Arguments @(
+    'containerapp', 'env', 'show', '--name', $environmentName, '--resource-group', $ResourceGroup,
+    '--query', "properties.workloadProfiles[?name=='cpu'].workloadProfileType | [0]", '--output', 'tsv', '--only-show-errors'
+)
+if (-not $existingCpuProfileType) {
     Write-Host "Adding $CpuWorkloadProfileType CPU workload profile (one always-on node)..."
     [void](Invoke-Az -Arguments @(
         'containerapp', 'env', 'workload-profile', 'add', '--name', $environmentName,
@@ -671,8 +691,8 @@ if ($cpuProfiles.Count -eq 0) {
     ))
 }
 else {
-    if ($cpuProfiles.Count -ne 1 -or $cpuProfiles[0].workloadProfileType -ne $CpuWorkloadProfileType) {
-        throw "Existing 'cpu' workload profile type does not match '$CpuWorkloadProfileType'. Workload profile types cannot be changed in place."
+    if ($existingCpuProfileType -ne $CpuWorkloadProfileType) {
+        throw "Existing 'cpu' workload profile type '$existingCpuProfileType' does not match '$CpuWorkloadProfileType'. Workload profile types cannot be changed in place."
     }
     [void](Invoke-Az -Arguments @(
         'containerapp', 'env', 'workload-profile', 'update', '--name', $environmentName,
@@ -691,124 +711,72 @@ foreach ($storage in $shares) {
     ))
 }
 
-$apiApplication = Get-OrCreateEntraApplication -DisplayName "$NamePrefix API" -ResourceGroupTag 'UdirApiAppId'
-$spaApplication = Get-OrCreateEntraApplication -DisplayName "$NamePrefix SPA" -ResourceGroupTag 'UdirSpaAppId'
-
-$existingScopes = @((Invoke-Az -Arguments @(
-    'ad', 'app', 'show', '--id', $apiApplication.appId,
-    '--query', 'api.oauth2PermissionScopes', '--output', 'json', '--only-show-errors'
-) | ConvertFrom-Json))
-$scope = @($existingScopes | Where-Object { $_.value -eq 'access_as_user' })
-if ($scope.Count -gt 1) {
-    throw "The API Entra application has duplicate access_as_user scopes."
-}
-if ($scope.Count -eq 0) {
-    $scope = @([pscustomobject]@{
-        adminConsentDescription = 'Access the Udir chatbot API as the signed-in user.'
-        adminConsentDisplayName = 'Access Udir chatbot'
-        id = [Guid]::NewGuid().ToString()
-        isEnabled = $true
-        type = 'User'
-        userConsentDescription = 'Access the Udir chatbot API on your behalf.'
-        userConsentDisplayName = 'Access Udir chatbot'
-        value = 'access_as_user'
-    })
-    $existingScopes += $scope[0]
-}
-else {
-    $scope[0].isEnabled = $true
-}
-$scopeId = $scope[0].id.ToString()
-
-Invoke-GraphPatch -ObjectId $apiApplication.id -Body @{
-    identifierUris = @("api://$($apiApplication.appId)")
-    api = @{
-        requestedAccessTokenVersion = 2
-        oauth2PermissionScopes = @($existingScopes)
-        preAuthorizedApplications = @(
-            @{
-                appId = $spaApplication.appId
-                delegatedPermissionIds = @($scopeId)
-            }
-        )
-    }
-}
-Invoke-GraphPatch -ObjectId $spaApplication.id -Body @{
-    spa = @{ redirectUris = @($frontendUrl) }
-    requiredResourceAccess = @(
-        @{
-            resourceAppId = $apiApplication.appId
-            resourceAccess = @(@{ id = $scopeId; type = 'Scope' })
-        }
-    )
-}
-
-$apiServicePrincipalExists = Invoke-Az -Arguments @(
-    'ad', 'sp', 'list', '--filter', "appId eq '$($apiApplication.appId)'",
-    '--query', 'length(@)', '--output', 'tsv', '--only-show-errors'
-)
-if ([int]$apiServicePrincipalExists -eq 0) {
-    [void](Invoke-Az -Arguments @(
-        'ad', 'sp', 'create', '--id', $apiApplication.appId, '--output', 'none', '--only-show-errors'
-    ))
-}
-$spaServicePrincipalExists = Invoke-Az -Arguments @(
-    'ad', 'sp', 'list', '--filter', "appId eq '$($spaApplication.appId)'",
-    '--query', 'length(@)', '--output', 'tsv', '--only-show-errors'
-)
-if ([int]$spaServicePrincipalExists -eq 0) {
-    [void](Invoke-Az -Arguments @(
-        'ad', 'sp', 'create', '--id', $spaApplication.appId, '--output', 'none', '--only-show-errors'
-    ))
-}
-
-$internalOllamaUrl = "http://$ollamaName"
-$internalQdrantUrl = "http://${qdrantPrivateIp}:6333"
 Ensure-ContainerApp -AppName $ollamaName -ContainerName 'ollama' -Image $OllamaImage `
-    -Ingress internal -TargetPort 11434 -Cpu 4 -Memory '16Gi' -MinReplicas 1 -MaxReplicas 1 `
+    -Ingress external -TargetPort 11434 -Cpu 4 -Memory '16Gi' -MinReplicas 1 -MaxReplicas 1 `
     -WorkloadProfile 'cpu' -EnvironmentVariables @(
         'OLLAMA_KEEP_ALIVE=-1',
         'OLLAMA_MAX_LOADED_MODELS=2',
-        'OLLAMA_NUM_PARALLEL=2'
+        'OLLAMA_NUM_PARALLEL=2',
+        'OLLAMA_ORIGINS=*',
+        'OLLAMA_DEBUG=1'
     )
 Set-ContainerAppVolume -AppName $ollamaName -ContainerName 'ollama' -VolumeName 'ollama-volume' `
     -EnvironmentStorageName $ollamaStorageName -MountPath '/root/.ollama'
+Set-ContainerAppWideOpen -AppName $ollamaName
+$ollamaFqdn = Invoke-Az -Arguments @(
+    'containerapp', 'show', '--name', $ollamaName, '--resource-group', $ResourceGroup,
+    '--query', 'properties.configuration.ingress.fqdn', '--output', 'tsv', '--only-show-errors'
+)
+$ollamaUrl = "http://$ollamaFqdn"
 
+$staleApiVariables = @(
+    'Auth__Disabled',
+    'Authentication__JwtBearer__Authority',
+    'Authentication__JwtBearer__Audience',
+    'Cors__Origins__0',
+    'Errors__IncludeDiagnostics'
+)
 Ensure-ContainerApp -AppName $apiName -ContainerName 'api' -Image $placeholderImage `
     -Ingress external -TargetPort 8080 -Cpu 1 -Memory '2Gi' -MinReplicas 1 -MaxReplicas 1 `
-    -WorkloadProfile 'Consumption' -SystemIdentity -PreserveExistingImage -EnvironmentVariables @(
-        'ASPNETCORE_ENVIRONMENT=Production',
-        'Auth__Disabled=false',
-        "Authentication__JwtBearer__Authority=https://login.microsoftonline.com/$tenantId/v2.0",
-        "Authentication__JwtBearer__Audience=$($apiApplication.appId)",
-        "Cors__Origins__0=$frontendUrl",
-        "Ollama__BaseUrl=$internalOllamaUrl",
+    -WorkloadProfile 'Consumption' -PreserveExistingImage `
+    -EnvironmentVariables @(
+        'ASPNETCORE_ENVIRONMENT=Development',
+        'ASPNETCORE_DETAILEDERRORS=true',
+        'Logging__LogLevel__Default=Trace',
+        'Logging__LogLevel__Microsoft=Trace',
+        "Ollama__BaseUrl=$ollamaUrl",
         "Ollama__ChatModel=$ChatModel",
         "Ollama__EmbeddingModel=$EmbeddingModel",
-        "Qdrant__Url=$internalQdrantUrl",
-        "Qdrant__Collection=$QdrantCollection",
-        'Errors__IncludeDiagnostics=false'
-    )
+        "Qdrant__Url=$qdrantUrl",
+        "Qdrant__Collection=$QdrantCollection"
+    ) `
+    -RemoveEnvironmentVariables $staleApiVariables
+Remove-ContainerAppAcrPullConfig -AppName $apiName
+Set-ContainerAppWideOpen -AppName $apiName
 
+$staleIngestionVariables = @('Ingestion__AllowedHost')
 Ensure-ContainerApp -AppName $ingestionName -ContainerName 'ingestion' -Image $placeholderImage `
     -Ingress external -TargetPort 8080 -Cpu 1 -Memory '2Gi' -MinReplicas 1 -MaxReplicas 1 `
-    -WorkloadProfile 'Consumption' -SystemIdentity -PreserveExistingImage -EnvironmentVariables @(
-        'ASPNETCORE_ENVIRONMENT=Production',
-        "Ollama__BaseUrl=$internalOllamaUrl",
+    -WorkloadProfile 'Consumption' -PreserveExistingImage `
+    -EnvironmentVariables @(
+        'ASPNETCORE_ENVIRONMENT=Development',
+        'ASPNETCORE_DETAILEDERRORS=true',
+        'Logging__LogLevel__Default=Trace',
+        'Logging__LogLevel__Microsoft=Trace',
+        "Ollama__BaseUrl=$ollamaUrl",
         "Ollama__ChatModel=$ChatModel",
         "Ollama__EmbeddingModel=$EmbeddingModel",
-        "Qdrant__Url=$internalQdrantUrl",
+        "Qdrant__Url=$qdrantUrl",
         "Qdrant__Collection=$QdrantCollection",
         'ConnectionStrings__Ingestion=Data Source=data/ingestion.db',
         'Ingestion__UploadPath=data/uploads',
-        "Ingestion__AllowedHost=$AllowedIngestionHost",
         'Ingestion__PullMissing=false'
-    )
+    ) `
+    -RemoveEnvironmentVariables $staleIngestionVariables
+Remove-ContainerAppAcrPullConfig -AppName $ingestionName
 Set-ContainerAppVolume -AppName $ingestionName -ContainerName 'ingestion' -VolumeName 'ingestion-volume' `
     -EnvironmentStorageName $ingestionStorageName -MountPath '/app/data'
-
-Ensure-AcrPull -AppName $apiName
-Ensure-AcrPull -AppName $ingestionName
+Set-ContainerAppWideOpen -AppName $ingestionName
 
 $apiFqdn = Invoke-Az -Arguments @(
     'containerapp', 'show', '--name', $apiName, '--resource-group', $ResourceGroup,
@@ -818,80 +786,23 @@ $ingestionFqdn = Invoke-Az -Arguments @(
     'containerapp', 'show', '--name', $ingestionName, '--resource-group', $ResourceGroup,
     '--query', 'properties.configuration.ingress.fqdn', '--output', 'tsv', '--only-show-errors'
 )
-$ingestionUrl = "https://$ingestionFqdn"
-$ingestionApplication = Get-OrCreateEntraApplication -DisplayName "$NamePrefix Ingestion" -ResourceGroupTag 'UdirIngestionAppId'
-Invoke-GraphPatch -ObjectId $ingestionApplication.id -Body @{
-    web = @{
-        redirectUris = @("$ingestionUrl/.auth/login/aad/callback")
-        implicitGrantSettings = @{
-            enableAccessTokenIssuance = $false
-            enableIdTokenIssuance = $true
-        }
-    }
-}
-$ingestionServicePrincipalExists = Invoke-Az -Arguments @(
-    'ad', 'sp', 'list', '--filter', "appId eq '$($ingestionApplication.appId)'",
-    '--query', 'length(@)', '--output', 'tsv', '--only-show-errors'
-)
-if ([int]$ingestionServicePrincipalExists -eq 0) {
-    [void](Invoke-Az -Arguments @(
-        'ad', 'sp', 'create', '--id', $ingestionApplication.appId, '--output', 'none', '--only-show-errors'
-    ))
-}
-$ingestionServicePrincipal = Invoke-Az -Arguments @(
-    'ad', 'sp', 'list', '--filter', "appId eq '$($ingestionApplication.appId)'",
-    '--query', '[0].id', '--output', 'tsv', '--only-show-errors'
-)
-[void](Invoke-Az -Arguments @(
-    'ad', 'sp', 'update', '--id', $ingestionServicePrincipal,
-    '--set', 'appRoleAssignmentRequired=true', '--output', 'none', '--only-show-errors'
-))
-$operatorAssignmentCount = Invoke-Az -Arguments @(
-    'rest', '--method', 'GET',
-    '--uri', "https://graph.microsoft.com/v1.0/servicePrincipals/$ingestionServicePrincipal/appRoleAssignedTo?`$filter=principalId%20eq%20$IngestionOperatorObjectId",
-    '--query', 'value | length(@)', '--output', 'tsv', '--only-show-errors'
-)
-if ([int]$operatorAssignmentCount -eq 0) {
-    $assignmentBody = @{
-        principalId = $IngestionOperatorObjectId
-        resourceId = $ingestionServicePrincipal
-        appRoleId = '00000000-0000-0000-0000-000000000000'
-    } | ConvertTo-Json -Compress
-    [void](Invoke-Az -Arguments @(
-        'rest', '--method', 'POST',
-        '--uri', "https://graph.microsoft.com/v1.0/servicePrincipals/$ingestionServicePrincipal/appRoleAssignedTo",
-        '--headers', 'Content-Type=application/json', '--body', $assignmentBody,
-        '--output', 'none', '--only-show-errors'
-    ))
-}
-[void](Invoke-Az -Arguments @(
-    'containerapp', 'auth', 'microsoft', 'update', '--name', $ingestionName,
-    '--resource-group', $ResourceGroup, '--client-id', $ingestionApplication.appId,
-    '--issuer', "https://login.microsoftonline.com/$tenantId/v2.0",
-    '--yes', '--output', 'none', '--only-show-errors'
-))
-[void](Invoke-Az -Arguments @(
-    'containerapp', 'auth', 'update', '--name', $ingestionName, '--resource-group', $ResourceGroup,
-    '--enabled', 'true', '--unauthenticated-client-action', 'RedirectToLoginPage',
-    '--redirect-provider', 'AzureActiveDirectory', '--require-https', 'true',
-    '--token-store', 'false', '--yes', '--output', 'none', '--only-show-errors'
-))
 
+Write-Host ''
+Write-Host '!!! DISPOSABLE DEMO - ANONYMOUS PUBLIC ACCESS - SECRETS EXPOSED BELOW !!!' -ForegroundColor Red
+Write-Host 'Do not reuse this deployment for real data. Rotate every credential printed here after use.' -ForegroundColor Red
 Write-Host ''
 Write-Host 'Azure infrastructure is ready. Application artifacts have not been deployed.' -ForegroundColor Green
 Write-Host "Resource group:       $ResourceGroup"
 Write-Host "Registry name:        $acrName"
 Write-Host "Registry server:      $acrLoginServer"
 Write-Host "Frontend URL:         $frontendUrl"
-Write-Host "API shell URL:        https://$apiFqdn"
-Write-Host "Ingestion shell URL:  $ingestionUrl"
-Write-Host "Tenant ID:            $tenantId"
-Write-Host "SPA client ID:        $($spaApplication.appId)"
-Write-Host "API client ID:        $($apiApplication.appId)"
-Write-Host "Ingestion client ID:  $($ingestionApplication.appId)"
-Write-Host "Ingestion operator:   $IngestionOperatorObjectId"
-Write-Host "API scope:            api://$($apiApplication.appId)/access_as_user"
+Write-Host "API URL:              http://$apiFqdn"
+Write-Host "Ingestion URL:        http://$ingestionFqdn"
+Write-Host "Ollama URL:           $ollamaUrl"
+Write-Host "Qdrant public URL:    $qdrantUrl"
 Write-Host "Storage account:      $storageAccountName"
+Write-Host "Storage account key:  $storageKey"
+Write-Host "Log Analytics key:    $workspaceKey"
 Write-Host ''
 Write-Host 'Next: follow infra/README.md to build the two images, pull the Ollama models, and publish web/dist.'
-Write-Host 'The public ingestion endpoint requires Entra sign-in and assignment to its Enterprise Application.'
+Write-Host 'Azure control-plane and build operations stay authenticated over HTTPS (az login, ACR Tasks). App and data endpoints above are anonymous over http:// (not guaranteed to work for every path).'

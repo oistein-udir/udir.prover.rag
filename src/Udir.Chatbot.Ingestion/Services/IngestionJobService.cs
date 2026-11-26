@@ -17,16 +17,9 @@ public sealed class IngestionJobService(
 
     public static bool IsSupportedFile(string fileName) => SupportedExtensions.Contains(Path.GetExtension(fileName), StringComparer.OrdinalIgnoreCase);
 
-    public string ResolveHost(string? allowedHost) => string.IsNullOrWhiteSpace(allowedHost) ? _settings.AllowedHost : allowedHost.Trim();
-
-    public static IReadOnlyList<string> ValidateUrls(IReadOnlyList<string> urls, string allowedHost)
+    public static IReadOnlyList<string> ValidateUrls(IReadOnlyList<string> urls)
     {
         var errors = new List<string>();
-
-        if (Uri.CheckHostName(allowedHost) == UriHostNameType.Unknown)
-        {
-            errors.Add($"Allowed host '{allowedHost}' is not a valid host name.");
-        }
 
         foreach (var url in urls)
         {
@@ -34,26 +27,18 @@ public sealed class IngestionJobService(
             {
                 errors.Add($"'{url}' is not an absolute http(s) URL.");
             }
-            else if (
-                !uri.Host.Equals(allowedHost, StringComparison.OrdinalIgnoreCase)
-                && !uri.Host.EndsWith("." + allowedHost, StringComparison.OrdinalIgnoreCase)
-            )
-            {
-                errors.Add($"'{url}' is outside the allowed host '{allowedHost}'.");
-            }
         }
 
         return errors;
     }
 
-    public async Task<IReadOnlyList<IngestionJob>> QueueUrlJobsAsync(IReadOnlyList<string> urls, string allowedHost)
+    public async Task<IReadOnlyList<IngestionJob>> QueueUrlJobsAsync(IReadOnlyList<string> urls)
     {
         var jobs = urls
             .Select(url => new IngestionJob
             {
                 SourceType = IngestionSourceType.Url,
                 Source = url,
-                AllowedHost = allowedHost,
                 Status = IngestionJobStatus.Queued,
                 QueuedAt = DateTimeOffset.UtcNow
             })
@@ -118,7 +103,6 @@ public sealed class IngestionJobService(
             FileSize = source.FileSize,
             ContentType = source.ContentType,
             Sha256 = source.Sha256,
-            AllowedHost = source.AllowedHost,
             Status = IngestionJobStatus.Queued,
             QueuedAt = DateTimeOffset.UtcNow
         };

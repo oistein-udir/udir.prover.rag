@@ -1,12 +1,8 @@
-using Udir.Chatbot.Ingestion.Helpers;
-
 namespace Udir.Chatbot.Ingestion.Services;
 
 public sealed class IngestionSettings
 {
     public const string SectionName = "Ingestion";
-
-    public string AllowedHost { get; set; } = IngestionOptions.Defaults.AllowedHost;
 
     public int MaxPages { get; set; } = 250;
 

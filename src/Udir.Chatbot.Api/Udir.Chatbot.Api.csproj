@@ -7,14 +7,8 @@
   <ItemGroup>
     <ProjectReference Include="../Udir.Chatbot.Core/Udir.Chatbot.Core.csproj" />
     <ProjectReference Include="../Udir.Chatbot.Infrastructure/Udir.Chatbot.Infrastructure.csproj" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Udir.Chatbot.Tests" />
-  </ItemGroup>
-  <ItemGroup>
-    <Content Update="appsettings.Development.json">
-      <DependentUpon>appsettings.json</DependentUpon>
-    </Content>
   </ItemGroup>
 </Project>

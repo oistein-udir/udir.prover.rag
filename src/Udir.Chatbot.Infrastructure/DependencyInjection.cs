@@ -30,7 +30,6 @@ public static class DependencyInjection
             client.BaseAddress = new Uri(qdrantUrl);
             client.Timeout = TimeSpan.FromSeconds(runtime.QdrantTimeoutSeconds);
         });
-        services.AddSingleton<IPiiScrubber, PiiScrubber>();
         services.AddSingleton<ITextChunker, TextChunker>();
         services.AddSingleton<IPromptBuilder, PromptBuilder>();
         services.AddScoped<IRetriever, Retriever>();

@@ -31,8 +31,6 @@ public sealed class IngestionJob
 
     public string? Sha256 { get; set; }
 
-    public string? AllowedHost { get; set; }
-
     public IngestionJobStatus Status { get; set; }
 
     public DateTimeOffset QueuedAt { get; set; }

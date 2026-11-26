@@ -48,7 +48,7 @@ public sealed class ReadinessApiTests
     }
 
     [Fact]
-    public async Task GetReady_CheckFailsInProduction_Returns503WithNamesAndStatusesOnly()
+    public async Task GetReady_CheckFailsInProduction_Returns503WithDescriptions()
     {
         await using var factory = new ChatbotApiFactory(Environments.Production);
         factory.ReadinessProbe.Report = StubReadinessProbe.CollectionMissingReport;
@@ -60,13 +60,18 @@ public sealed class ReadinessApiTests
         Assert.Equal("Unhealthy", json.RootElement.GetProperty("status").GetString());
         Assert.All(
             json.RootElement.GetProperty("checks").EnumerateArray(),
-            check => Assert.Equal(["name", "status"], check.EnumerateObject().Select(property => property.Name)));
+            check => Assert.Equal(["name", "status", "description"], check.EnumerateObject().Select(property => property.Name)));
+        var collection = json.RootElement.GetProperty("checks").EnumerateArray()
+            .Single(check => check.GetProperty("name").GetString() == ReadinessProbe.Checks.Collection);
+        Assert.Equal(
+            $"Collection '{TestEndpoints.Collection}' does not exist. Run the ingestion tool to create and populate it.",
+            collection.GetProperty("description").GetString());
     }
 
     [Fact]
-    public async Task GetReady_InProductionWithoutCredentials_IsAnonymous()
+    public async Task GetReady_InProduction_IsAnonymous()
     {
-        await using var factory = new ChatbotApiFactory(Environments.Production, authenticateRequests: false);
+        await using var factory = new ChatbotApiFactory(Environments.Production);
 
         using var response = await factory.CreateClient().GetAsync("/health/ready");
 

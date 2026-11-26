@@ -30,9 +30,10 @@ namespace Udir.Chatbot.Api;
 /// </para>
 /// <para>
 /// In both ProblemDetails responses and <c>error</c> events, <c>detail</c> is the operator diagnostic
-/// only when <see cref="ErrorDiagnosticsOptions.IncludeDiagnostics"/> is set; otherwise it is a generic
-/// message without internal names. The full diagnostic is always logged. If writing to the client
-/// fails (e.g. it disconnected), streaming stops without writing anything else.
+/// (internal URLs, model and collection names, commands and upstream error messages). An unexpected
+/// failure after streaming has started reports the full <c>exception.ToString()</c> as its
+/// <c>detail</c>. If writing to the client fails (e.g. it disconnected), streaming stops without
+/// writing anything else.
 /// </para>
 /// </remarks>
 internal static class ChatEndpoint
@@ -41,7 +42,6 @@ internal static class ChatEndpoint
         ChatRequest request,
         IChatService chat,
         UpstreamEndpoints endpoints,
-        ErrorDiagnosticsOptions diagnostics,
         ILoggerFactory loggerFactory,
         HttpContext context)
     {
@@ -66,7 +66,7 @@ internal static class ChatEndpoint
             {
                 logger.LogWarning(ex, "Chat request failed before streaming ({Code}): {Detail}", failure.Code, failure.Detail);
 
-                return ToProblem(failure, diagnostics);
+                return ToProblem(failure);
             }
 
             context.Response.Headers.ContentType = "text/event-stream";
@@ -84,9 +84,9 @@ internal static class ChatEndpoint
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
                     // Headers are already sent, so the status code can no longer change; report the failure in-stream.
-                    var failure = UpstreamErrorClassifier.Classify(ex, endpoints) ?? UpstreamErrorClassifier.Unexpected;
+                    var failure = UpstreamErrorClassifier.Classify(ex, endpoints) ?? UpstreamErrorClassifier.Unexpected(ex);
                     logger.LogError(ex, "Chat stream failed after streaming started ({Code}): {Detail}", failure.Code, failure.Detail);
-                    await WriteEventAsync(context, "error", JsonSerializer.Serialize(ToStreamError(failure, diagnostics), JsonSerializerOptions.Web), cancellationToken);
+                    await WriteEventAsync(context, "error", JsonSerializer.Serialize(ToStreamError(failure), JsonSerializerOptions.Web), cancellationToken);
 
                     return Results.Empty;
                 }
@@ -102,15 +102,15 @@ internal static class ChatEndpoint
         return Results.Empty;
     }
 
-    private static IResult ToProblem(UpstreamFailure failure, ErrorDiagnosticsOptions diagnostics) =>
+    private static IResult ToProblem(UpstreamFailure failure) =>
         Results.Problem(
-            detail: diagnostics.IncludeDiagnostics ? failure.Detail : failure.PublicDetail,
+            detail: failure.Detail,
             statusCode: failure.Status,
             title: failure.Title,
             extensions: new Dictionary<string, object?> { ["code"] = failure.Code });
 
-    private static StreamError ToStreamError(UpstreamFailure failure, ErrorDiagnosticsOptions diagnostics) =>
-        new(failure.Status, failure.Code, failure.Title, diagnostics.IncludeDiagnostics ? failure.Detail : failure.PublicDetail);
+    private static StreamError ToStreamError(UpstreamFailure failure) =>
+        new(failure.Status, failure.Code, failure.Title, failure.Detail);
 
     private static async Task WriteEventAsync(HttpContext context, string eventName, string json, CancellationToken cancellationToken)
     {

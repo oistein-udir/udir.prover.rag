@@ -42,7 +42,6 @@ public sealed class ChatEndpointTests
             new ChatRequest("hei"),
             chat,
             TestEndpoints.Endpoints,
-            new ErrorDiagnosticsOptions(IncludeDiagnostics: true),
             NullLoggerFactory.Instance,
             context);
 

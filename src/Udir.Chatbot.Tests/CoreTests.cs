@@ -17,15 +17,6 @@ public sealed class CoreTests
     }
 
     [Fact]
-    public void PiiScrubberMasksNorwegianIdentifiersEmailAndPhone()
-    {
-        var result = new PiiScrubber().Scrub("12345678901 ola@example.no +47 123 45 678");
-        Assert.DoesNotContain("12345678901", result);
-        Assert.DoesNotContain("ola@example.no", result);
-        Assert.Contains("[PHONE]", result);
-    }
-
-    [Fact]
     public void PromptRequiresGroundingCitationsAndLanguage()
     {
         var prompt = new PromptBuilder().Build("question", [], "nn");
@@ -33,12 +24,5 @@ public sealed class CoreTests
         Assert.Contains("Cite sources", prompt);
         Assert.Contains("Nynorsk", prompt);
         Assert.Contains("don't know", prompt);
-    }
-
-    [Fact]
-    public void AuthDisabledIsRejectedOutsideDevelopment()
-    {
-        var exception = Assert.Throws<InvalidOperationException>(() => AuthConfigurationGuard.Validate(true, "Production"));
-        Assert.Contains("Development", exception.Message);
     }
 }

@@ -11,9 +11,6 @@ public sealed class IndexModel(IngestionJobService jobs, IOptions<IngestionSetti
     public string? Urls { get; set; }
 
     [BindProperty]
-    public string? AllowedHost { get; set; }
-
-    [BindProperty]
     public List<IFormFile> Uploads { get; set; } = [];
 
     [TempData]
@@ -21,15 +18,8 @@ public sealed class IndexModel(IngestionJobService jobs, IOptions<IngestionSetti
 
     public long MaxUploadMegabytes => options.Value.MaxUploadMegabytes;
 
-    public void OnGet()
-    {
-        AllowedHost = options.Value.AllowedHost;
-    }
-
     public async Task<IActionResult> OnPostUrlsAsync()
     {
-        AllowedHost = jobs.ResolveHost(AllowedHost);
-
         var urls = (Urls ?? string.Empty).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         if (urls.Length == 0)
@@ -38,7 +28,7 @@ public sealed class IndexModel(IngestionJobService jobs, IOptions<IngestionSetti
         }
         else
         {
-            foreach (var error in IngestionJobService.ValidateUrls(urls, AllowedHost))
+            foreach (var error in IngestionJobService.ValidateUrls(urls))
             {
                 ModelState.AddModelError(nameof(Urls), error);
             }
@@ -49,7 +39,7 @@ public sealed class IndexModel(IngestionJobService jobs, IOptions<IngestionSetti
             return Page();
         }
 
-        var created = await jobs.QueueUrlJobsAsync(urls, AllowedHost);
+        var created = await jobs.QueueUrlJobsAsync(urls);
 
         Message = $"Queued {created.Count} URL job(s).";
 

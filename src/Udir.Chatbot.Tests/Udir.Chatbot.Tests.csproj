@@ -11,6 +11,9 @@
     <ProjectReference Include="../Udir.Chatbot.Infrastructure/Udir.Chatbot.Infrastructure.csproj" />
     <Compile Include="../Udir.Chatbot.Ingestion/Helpers/Args.cs" Link="Ingestion/Args.cs" />
     <Compile Include="../Udir.Chatbot.Ingestion/Helpers/OllamaModelGuard.cs" Link="Ingestion/OllamaModelGuard.cs" />
+    <Compile Include="../Udir.Chatbot.Ingestion/Helpers/CrawlingHelper.cs" Link="Ingestion/CrawlingHelper.cs" />
+    <PackageReference Include="MimeKit" />
+    <PackageReference Include="UglyToad.PdfPig" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />

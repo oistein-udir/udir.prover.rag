@@ -20,11 +20,6 @@
                         <textarea asp-for="Urls" class="form-control" rows="5"
                                   placeholder="https://www.udir.no/eksamen-og-prover/prover/nasjonale-prover/"></textarea>
                     </div>
-                    <div class="mb-3">
-                        <label asp-for="AllowedHost" class="form-label">Allowed host</label>
-                        <input asp-for="AllowedHost" class="form-control"/>
-                        <div class="form-text">The host and its subdomains that may be crawled.</div>
-                    </div>
                     <div asp-validation-summary="All" class="text-danger mb-3"></div>
                     <button type="submit" class="btn btn-primary">Queue URLs</button>
                 </form>
@@ -70,7 +65,6 @@
                 <th>Size (bytes)</th>
                 <th>Content type</th>
                 <th>SHA-256</th>
-                <th>Allowed host</th>
                 <th>Status</th>
                 <th>Queued</th>
                 <th>Started</th>
@@ -84,7 +78,7 @@
             </thead>
             <tbody id="jobs-body">
             <tr>
-                <td colspan="17" class="text-center text-muted">Loading…</td>
+                <td colspan="16" class="text-center text-muted">Loading…</td>
             </tr>
             </tbody>
         </table>
@@ -123,7 +117,6 @@
                     '<td>' + esc(job.fileSize) + '</td>' +
                     '<td>' + esc(job.contentType) + '</td>' +
                     '<td class="small text-break">' + esc(job.sha256) + '</td>' +
-                    '<td>' + esc(job.allowedHost) + '</td>' +
                     '<td><span class="badge ' + (statusBadges[job.status] || 'bg-secondary') + '">' + esc(job.status) + '</span></td>' +
                     '<td class="small">' + fmtDate(job.queuedAt) + '</td>' +
                     '<td class="small">' + fmtDate(job.startedAt) + '</td>' +
@@ -139,7 +132,7 @@
             function render(jobs) {
                 var $body = $('#jobs-body');
                 if (!jobs.length) {
-                    $body.html('<tr><td colspan="17" class="text-center text-muted">No jobs yet.</td></tr>');
+                    $body.html('<tr><td colspan="16" class="text-center text-muted">No jobs yet.</td></tr>');
                     return;
                 }
                 $body.html(jobs.map(renderRow).join(''));
@@ -155,11 +148,9 @@
 
             $(document).on('click', '.rerun', function () {
                 var id = $(this).data('id');
-                var token = $('input[name="__RequestVerificationToken"]').first().val();
                 $.ajax({
                     url: '?handler=Rerun&id=' + encodeURIComponent(id),
-                    method: 'POST',
-                    headers: {RequestVerificationToken: token}
+                    method: 'POST'
                 }).always(refresh);
             });
 

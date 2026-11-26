@@ -13,7 +13,6 @@ internal static class IngestionOptions
         public const string Qdrant = "qdrant";
         public const string Collection = "collection";
         public const string Urls = "urls";
-        public const string AllowedHost = "allowed-host";
         public const string Path = "path";
         public const string PullMissing = "pull-missing";
     }
@@ -25,6 +24,5 @@ internal static class IngestionOptions
         public const string EmbeddingModel = "bge-m3";
         public const string Qdrant = "http://localhost:6333";
         public const string Collection = "udir-praver";
-        public const string AllowedHost = "udir.no";
     }
 }

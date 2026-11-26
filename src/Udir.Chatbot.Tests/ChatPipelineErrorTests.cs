@@ -58,7 +58,7 @@ public sealed class ChatPipelineErrorTests
     public async Task StreamAsync_ChatModelMissing_ThrowsWrappedOllamaChatFailure()
     {
         var chatClient = TestEndpoints.OllamaClient(_ => StubHttpHandler.Json(ModelNotFoundJson, HttpStatusCode.NotFound), TestEndpoints.ChatModel);
-        var service = new ChatService(chatClient, new EmptyRetriever(), new PromptBuilder(), new PiiScrubber());
+        var service = new ChatService(chatClient, new EmptyRetriever(), new PromptBuilder());
 
         var exception = await Assert.ThrowsAsync<UpstreamDependencyException>(() => DrainAsync(service.StreamAsync(new ChatRequest("hei"))));
 
@@ -70,7 +70,7 @@ public sealed class ChatPipelineErrorTests
     public async Task StreamAsync_OllamaUrlAnswers404WithoutModelError_ClassifiedAsOllamaError()
     {
         var chatClient = TestEndpoints.OllamaClient(_ => StubHttpHandler.Text("404 page not found", HttpStatusCode.NotFound), TestEndpoints.ChatModel);
-        var service = new ChatService(chatClient, new EmptyRetriever(), new PromptBuilder(), new PiiScrubber());
+        var service = new ChatService(chatClient, new EmptyRetriever(), new PromptBuilder());
 
         var exception = await Assert.ThrowsAsync<UpstreamDependencyException>(() => DrainAsync(service.StreamAsync(new ChatRequest("hei"))));
 
@@ -85,8 +85,7 @@ public sealed class ChatPipelineErrorTests
         var service = new ChatService(
             new ScriptedChatClient((_, _) => FailAfterFirstTokenAsync(new HttpRequestException(HttpRequestError.ConnectionError, "Connection reset"))),
             new EmptyRetriever(),
-            new PromptBuilder(),
-            new PiiScrubber());
+            new PromptBuilder());
         var tokens = new List<string>();
 
         var exception = await Assert.ThrowsAsync<UpstreamDependencyException>(() => DrainAsync(service.StreamAsync(new ChatRequest("hei")), tokens));
@@ -98,14 +97,28 @@ public sealed class ChatPipelineErrorTests
     }
 
     [Fact]
+    public async Task StreamAsync_SensitiveLookingInput_ReachesRetrieverUnchanged()
+    {
+        const string message = "12345678901 ola@example.no +47 123 45 678";
+        var retriever = new RecordingRetriever();
+        var service = new ChatService(
+            new ScriptedChatClient((_, _) => SingleTokenAsync("Hei")),
+            retriever,
+            new PromptBuilder());
+
+        await DrainAsync(service.StreamAsync(new ChatRequest(message)));
+
+        Assert.Equal(message, Assert.Single(retriever.Queries));
+    }
+
+    [Fact]
     public async Task StreamAsync_CancelledAfterFirstToken_ThrowsOperationCanceledExceptionUnwrapped()
     {
         using var cts = new CancellationTokenSource();
         var service = new ChatService(
             new ScriptedChatClient((_, cancellationToken) => CancelAfterFirstTokenAsync(cts, cancellationToken)),
             new EmptyRetriever(),
-            new PromptBuilder(),
-            new PiiScrubber());
+            new PromptBuilder());
 
         // ThrowsAnyAsync fails for an UpstreamDependencyException, which does not derive from OperationCanceledException.
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DrainAsync(service.StreamAsync(new ChatRequest("hei"), cts.Token)));
@@ -127,6 +140,12 @@ public sealed class ChatPipelineErrorTests
         throw failure;
     }
 
+    private static async IAsyncEnumerable<ChatResponseUpdate> SingleTokenAsync(string token)
+    {
+        yield return new ChatResponseUpdate(ChatRole.Assistant, token);
+        await Task.Yield();
+    }
+
     private static async IAsyncEnumerable<ChatResponseUpdate> CancelAfterFirstTokenAsync(
         CancellationTokenSource cts,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -140,6 +159,18 @@ public sealed class ChatPipelineErrorTests
         Func<HttpRequestMessage, HttpResponseMessage> ollama,
         Func<HttpRequestMessage, HttpResponseMessage> qdrant) =>
         new(TestEndpoints.OllamaClient(ollama, TestEndpoints.EmbeddingModel), TestEndpoints.VectorStore(qdrant));
+
+    private sealed class RecordingRetriever : IRetriever
+    {
+        public List<string> Queries { get; } = [];
+
+        public Task<IReadOnlyList<RetrievedChunk>> RetrieveAsync(string query, CancellationToken cancellationToken = default)
+        {
+            Queries.Add(query);
+
+            return Task.FromResult<IReadOnlyList<RetrievedChunk>>([]);
+        }
+    }
 
     private sealed class EmptyRetriever : IRetriever
     {

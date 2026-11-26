@@ -19,7 +19,6 @@ type ErrorCode = (typeof errorCodes)[number]
 type ErrorCopy = {
   genericError: string
   invalidRequest: string
-  tooManyRequests: string
   requestFailed: (status: number) => string
   errors: Record<ErrorCode, string>
 }
@@ -48,7 +47,6 @@ function describeProblem(problem: Problem | undefined, status: number, copy: Err
   const detail = nonEmptyString(problem?.detail)
   const title = nonEmptyString(problem?.title)
   if (isErrorCode(code)) return { message: copy.errors[code], detail }
-  if (status === 429) return { message: copy.tooManyRequests, detail }
   if (status === 400) return { message: copy.invalidRequest, detail }
   const message = detail ?? title
   if (message) return { message }

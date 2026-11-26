@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Udir.Chatbot.Infrastructure;
@@ -22,7 +23,8 @@ if (!Path.IsPathRooted(sqlite.DataSource))
 }
 
 Directory.CreateDirectory(Path.GetDirectoryName(sqlite.DataSource)!);
-builder.Services.AddDbContext<IngestionDbContext>(options => options.UseSqlite(sqlite.ConnectionString));
+builder.Services.AddDbContext<IngestionDbContext>(options => options.UseSqlite(sqlite.ConnectionString).EnableSensitiveDataLogging().EnableDetailedErrors());
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 
 builder.Services.Configure<IngestionSettings>(configuration.GetSection(IngestionSettings.SectionName));
 
@@ -33,7 +35,7 @@ builder.Services.AddChatbotInfrastructure(configuration["Ollama:BaseUrl"] ?? Ing
                                           configuration["Qdrant:Collection"] ?? IngestionOptions.Defaults.Collection,
                                           new RuntimeOptions(OllamaTimeoutSeconds: 600, QdrantTimeoutSeconds: 300));
 
-builder.Services.AddRazorPages();
+builder.Services.AddRazorPages(options => options.Conventions.ConfigureFilter(new IgnoreAntiforgeryTokenAttribute()));
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton<IngestionQueue>();
 builder.Services.AddScoped<IngestionService>();
@@ -41,6 +43,8 @@ builder.Services.AddScoped<IngestionJobService>();
 builder.Services.AddHostedService<IngestionWorker>();
 
 var app = builder.Build();
+
+app.UseCors();
 
 using (var scope = app.Services.CreateScope())
 {
@@ -55,22 +59,21 @@ app.MapGet("/api/jobs", async (IngestionDbContext db, CancellationToken cancella
 app.MapPost("/api/jobs", async (CreateUrlJobsRequest request, IngestionJobService jobs) =>
 {
     var urls = (request.Urls ?? []).Select(url => url.Trim()).Where(url => url.Length > 0).ToList();
-    var allowedHost = jobs.ResolveHost(request.AllowedHost);
 
     var errors = urls.Count == 0
         ? new List<string> { "At least one URL is required." }
-        : IngestionJobService.ValidateUrls(urls, allowedHost);
+        : IngestionJobService.ValidateUrls(urls);
 
     if (errors.Count > 0)
     {
         return Results.BadRequest(new { errors });
     }
 
-    var created = await jobs.QueueUrlJobsAsync(urls, allowedHost);
+    var created = await jobs.QueueUrlJobsAsync(urls);
 
     return Results.Accepted("/api/jobs", new { jobIds = created.Select(job => job.Id) });
 });
 
 app.Run();
 
-internal sealed record CreateUrlJobsRequest(string[]? Urls, string? AllowedHost);
+internal sealed record CreateUrlJobsRequest(string[]? Urls);

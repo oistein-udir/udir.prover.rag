@@ -2,7 +2,9 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY . .
+# Copy only build sources so a host node_modules (e.g. Windows .bin shims) cannot overwrite the Linux install.
+COPY index.html tsconfig.json vite.config.ts ./
+COPY src ./src
 
 # Vite inlines VITE_* variables at build time, so they must be supplied as build args.
 ARG VITE_API_URL=http://localhost:8080/api/chat

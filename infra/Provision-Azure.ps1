@@ -29,26 +29,60 @@ param(
 
     [string] $QdrantImage = 'qdrant/qdrant:latest',
 
-    [string] $QdrantVmSize = 'Standard_D4s_v5'
+    [string] $QdrantVmSize = 'Standard_D4s_v5',
+
+    [switch] $EnableGpu,
+
+    [switch] $UseLocalSqlite = $false
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
+$webContextPath = [IO.Path]::GetFullPath((Join-Path $repositoryRoot 'web'))
+$webDockerfilePath = Join-Path $webContextPath 'Dockerfile'
+if (-not (Test-Path -LiteralPath $webContextPath -PathType Container)) {
+    throw "Web context directory '$webContextPath' was not found. Run the script from a complete repository checkout that contains ./web."
+}
+if (-not (Test-Path -LiteralPath $webDockerfilePath -PathType Leaf)) {
+    throw "Web Dockerfile '$webDockerfilePath' was not found. Restore web/Dockerfile before provisioning."
+}
+
 function Invoke-Az {
     param([Parameter(Mandatory)][string[]] $Arguments)
 
     $displayCommand = "az $($Arguments -join ' ')"
     Write-Host "+ $displayCommand" -ForegroundColor DarkGray
-    $output = & az @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "Azure CLI failed with exit code $LASTEXITCODE while running: $displayCommand"
+    $PSNativeCommandUseErrorActionPreference = $false
+
+    # Windows Python (az) writes Unicode logs such as U+2713 to a piped stdout. With a cp1252 code page this
+    # raises UnicodeEncodeError, so force UTF-8 for the az child process and the captured output decoder,
+    # then restore the caller's state. A null previous value means the variable was absent.
+    $previousPythonEncoding = [Environment]::GetEnvironmentVariable('PYTHONIOENCODING')
+    $previousConsoleEncoding = [Console]::OutputEncoding
+    try {
+        [Environment]::SetEnvironmentVariable('PYTHONIOENCODING', 'utf-8')
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $output = & az @Arguments
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        try {
+            [Console]::OutputEncoding = $previousConsoleEncoding
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('PYTHONIOENCODING', $previousPythonEncoding)
+        }
     }
 
     $text = ($output -join "`n").Trim()
     if ($text) {
         Write-Host $text
+    }
+    if ($exitCode -ne 0) {
+        throw "Azure CLI failed with exit code $exitCode while running: $displayCommand"
     }
     return $text
 }
@@ -364,16 +398,21 @@ if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
 Write-Host 'Installing or updating the Azure Container Apps CLI extension...'
 [void](Invoke-Az -Arguments @('extension', 'add', '--name', 'containerapp', '--upgrade', '--output', 'none', '--only-show-errors'))
 
-foreach ($provider in @('Microsoft.App', 'Microsoft.Compute', 'Microsoft.ContainerRegistry', 'Microsoft.Network', 'Microsoft.OperationalInsights', 'Microsoft.Storage')) {
-    Wait-ProviderRegistration -Namespace $provider
-}
-
 $supportedProfiles = @((Invoke-Az -Arguments @(
     'containerapp', 'env', 'workload-profile', 'list-supported', '--location', $Location,
     '--output', 'json', '--only-show-errors'
 ) | ConvertFrom-Json) | ForEach-Object { $_.name })
 if ($CpuWorkloadProfileType -notin $supportedProfiles) {
     throw "Workload profile '$CpuWorkloadProfileType' is not offered in '$Location'. Supported profiles: $($supportedProfiles -join ', ')."
+}
+$gpuWorkloadProfileName = 'gpu-t4'
+$gpuWorkloadProfileType = 'Consumption-GPU-NC8as-T4'
+if ($EnableGpu -and $gpuWorkloadProfileType -notin $supportedProfiles) {
+    throw "GPU workload profile '$gpuWorkloadProfileType' is not offered in '$Location'. Use a region that offers it (supported profiles: $($supportedProfiles -join ', ')) or omit -EnableGpu to use the CPU default."
+}
+
+foreach ($provider in @('Microsoft.App', 'Microsoft.Compute', 'Microsoft.ContainerRegistry', 'Microsoft.Network', 'Microsoft.OperationalInsights', 'Microsoft.Storage')) {
+    Wait-ProviderRegistration -Namespace $provider
 }
 
 $suffix = Get-StableSuffix -Value "$SubscriptionId/$NamePrefix"
@@ -386,6 +425,7 @@ $storageCompactPrefix = $compactPrefix.Substring(0, [Math]::Min(14, $compactPref
 $storageAccountName = "$storageCompactPrefix${suffix}st"
 $apiName = "$NamePrefix-api"
 $ingestionName = "$NamePrefix-ingestion"
+$webName = "$NamePrefix-web"
 $ollamaName = "$NamePrefix-ollama"
 $qdrantName = "$NamePrefix-qdrant"
 $vnetName = "$NamePrefix-vnet"
@@ -686,6 +726,33 @@ if (-not $environmentExists) {
     ))
 }
 
+if ($EnableGpu) {
+    $environmentInfo = Invoke-Az -Arguments @(
+        'containerapp', 'env', 'show', '--name', $environmentName, '--resource-group', $ResourceGroup,
+        '--query', '{location:location,workloadProfiles:properties.workloadProfiles}', '--output', 'json', '--only-show-errors'
+    ) | ConvertFrom-Json
+    $locationProperty = $environmentInfo.PSObject.Properties['location']
+    $environmentLocation = if ($locationProperty -and $null -ne $locationProperty.Value) { [string]$locationProperty.Value } else { '' }
+    if (($environmentLocation -replace '\s', '').ToLowerInvariant() -ne ($Location -replace '\s', '').ToLowerInvariant()) {
+        throw "Container Apps environment '$environmentName' is in '$environmentLocation', not '$Location'. Use a matching location or a different NamePrefix."
+    }
+    $profilesProperty = $environmentInfo.PSObject.Properties['workloadProfiles']
+    if (-not $profilesProperty -or $null -eq $profilesProperty.Value -or @($profilesProperty.Value).Count -eq 0) {
+        throw "Container Apps environment '$environmentName' has no workload profiles and is incompatible with GPU profiles. It was not recreated; use a new NamePrefix or resource group."
+    }
+    $gpuProfiles = @($environmentInfo.workloadProfiles | Where-Object { $_.PSObject.Properties['name'] -and $_.name -eq $gpuWorkloadProfileName })
+    if ($gpuProfiles.Count -gt 1) {
+        throw "Container Apps environment '$environmentName' has $($gpuProfiles.Count) '$gpuWorkloadProfileName' workload profiles. Remove the duplicates manually; the script does not delete profiles."
+    }
+    if ($gpuProfiles.Count -eq 1) {
+        $typeProperty = $gpuProfiles[0].PSObject.Properties['workloadProfileType']
+        $existingGpuProfileType = if ($typeProperty -and $null -ne $typeProperty.Value) { [string]$typeProperty.Value } else { '' }
+        if ($existingGpuProfileType -ne $gpuWorkloadProfileType) {
+            throw "Existing '$gpuWorkloadProfileName' workload profile type '$existingGpuProfileType' does not match '$gpuWorkloadProfileType'. Workload profile types cannot be changed in place; the script does not delete or replace profiles."
+        }
+    }
+}
+
 $existingCpuProfileType = Invoke-Az -Arguments @(
     'containerapp', 'env', 'show', '--name', $environmentName, '--resource-group', $ResourceGroup,
     '--query', "properties.workloadProfiles[?name=='cpu'].workloadProfileType | [0]", '--output', 'tsv', '--only-show-errors'
@@ -710,6 +777,19 @@ else {
     ))
 }
 
+if ($EnableGpu) {
+    Write-Warning "GPU quota and regional capacity for '$gpuWorkloadProfileType' are not checked automatically and this script does not request quota. Confirm quota at https://learn.microsoft.com/en-us/azure/container-apps/quotas#gpu-quotas; allocation can fail if capacity is unavailable. '$gpuWorkloadProfileType' is serverless Consumption GPU, not a dedicated node: with min replicas 1 the GPU replica is billed as active GPU time continuously, even when idle."
+    if ($gpuProfiles.Count -eq 0) {
+        Write-Host "Adding $gpuWorkloadProfileType GPU workload profile $gpuWorkloadProfileName..."
+        [void](Invoke-Az -Arguments @(
+            'containerapp', 'env', 'workload-profile', 'add', '--name', $environmentName,
+            '--resource-group', $ResourceGroup, '--workload-profile-name', $gpuWorkloadProfileName,
+            '--workload-profile-type', $gpuWorkloadProfileType,
+            '--output', 'none', '--only-show-errors'
+        ))
+    }
+}
+
 foreach ($storage in $shares) {
     [void](Invoke-Az -Arguments @(
         'containerapp', 'env', 'storage', 'set', '--name', $environmentName,
@@ -720,9 +800,22 @@ foreach ($storage in $shares) {
     ))
 }
 
+if ($EnableGpu) {
+    $ollamaWorkloadProfile = $gpuWorkloadProfileName
+    $ollamaCpu = 8
+    $ollamaMemory = '56Gi'
+    $ollamaCompute = "T4 GPU ($gpuWorkloadProfileName, 8 vCPU, 56Gi)"
+}
+else {
+    $ollamaWorkloadProfile = 'cpu'
+    $ollamaCpu = 4
+    $ollamaMemory = '16Gi'
+    $ollamaCompute = 'CPU (cpu, 4 vCPU, 16Gi)'
+}
+Write-Host "Selected Ollama compute: $ollamaCompute"
 Ensure-ContainerApp -AppName $ollamaName -ContainerName 'ollama' -Image $OllamaImage `
-    -Ingress external -TargetPort 11434 -Cpu 4 -Memory '16Gi' -MinReplicas 1 -MaxReplicas 1 `
-    -WorkloadProfile 'cpu' -EnvironmentVariables @(
+    -Ingress external -TargetPort 11434 -Cpu $ollamaCpu -Memory $ollamaMemory -MinReplicas 1 -MaxReplicas 1 `
+    -WorkloadProfile $ollamaWorkloadProfile -EnvironmentVariables @(
         'OLLAMA_KEEP_ALIVE=-1',
         'OLLAMA_MAX_LOADED_MODELS=2',
         'OLLAMA_NUM_PARALLEL=2',
@@ -763,7 +856,47 @@ Ensure-ContainerApp -AppName $apiName -ContainerName 'api' -Image $placeholderIm
 Remove-ContainerAppAcrPullConfig -AppName $apiName
 Set-ContainerAppWideOpen -AppName $apiName
 
+$apiFqdn = Invoke-Az -Arguments @(
+    'containerapp', 'show', '--name', $apiName, '--resource-group', $ResourceGroup,
+    '--query', 'properties.configuration.ingress.fqdn', '--output', 'tsv', '--only-show-errors'
+)
+if ([string]::IsNullOrWhiteSpace($apiFqdn) -or $apiFqdn -match '\s') {
+    throw "API ingress FQDN for '$apiName' is empty or malformed: '$apiFqdn'."
+}
+
+$webApiUrl = "https://${apiFqdn}/api/chat"
+$webImageRef = "udir-chatbot-web:$([Guid]::NewGuid().ToString('N'))"
+$webImage = "$acrLoginServer/$webImageRef"
+Write-Host "Building web image $webImageRef in ACR (VITE_API_URL=$webApiUrl); waiting for the build without streaming logs (Windows console compatibility)..."
+[void](Invoke-Az -Arguments @(
+    'acr', 'build', '--registry', $acrName, '--resource-group', $ResourceGroup,
+    '--image', $webImageRef, '--file', $webDockerfilePath,
+    '--build-arg', "VITE_API_URL=$webApiUrl",
+    '--no-logs', '--output', 'none', '--only-show-errors', $webContextPath
+))
+
+Ensure-ContainerApp -AppName $webName -ContainerName 'web' -Image $webImage `
+    -Ingress external -TargetPort 80 -Cpu 0.25 -Memory '0.5Gi' -MinReplicas 1 -MaxReplicas 1 `
+    -WorkloadProfile 'Consumption'
+Remove-ContainerAppAcrPullConfig -AppName $webName
+Set-ContainerAppWideOpen -AppName $webName
+$webFqdn = Invoke-Az -Arguments @(
+    'containerapp', 'show', '--name', $webName, '--resource-group', $ResourceGroup,
+    '--query', 'properties.configuration.ingress.fqdn', '--output', 'tsv', '--only-show-errors'
+)
+if ([string]::IsNullOrWhiteSpace($webFqdn) -or $webFqdn -match '\s') {
+    throw "Web ingress FQDN for '$webName' is empty or malformed: '$webFqdn'."
+}
+$webUrl = "https://$webFqdn"
+
 $staleIngestionVariables = @('Ingestion__AllowedHost')
+$ingestionConnectionString = if ($UseLocalSqlite) { 'Data Source=/tmp/udir-ingestion/ingestion.db' } else { 'Data Source=data/ingestion.db' }
+if ($UseLocalSqlite) {
+    Write-Warning 'Ingestion DB mode: LOCAL EPHEMERAL (container /tmp). Job history and unfinished jobs are lost on replica or container replacement. Uploads on the shared share persist, but the local DB does not discover existing files. Diagnostic only, not durable.'
+}
+else {
+    Write-Host 'Ingestion DB mode: shared AzureFiles (data/ingestion.db).'
+}
 Ensure-ContainerApp -AppName $ingestionName -ContainerName 'ingestion' -Image $placeholderImage `
     -Ingress external -TargetPort 8080 -Cpu 1 -Memory '2Gi' -MinReplicas 1 -MaxReplicas 1 `
     -WorkloadProfile 'Consumption' -PreserveExistingImage `
@@ -777,7 +910,7 @@ Ensure-ContainerApp -AppName $ingestionName -ContainerName 'ingestion' -Image $p
         "Ollama__EmbeddingModel=$EmbeddingModel",
         "Qdrant__Url=$qdrantUrl",
         "Qdrant__Collection=$QdrantCollection",
-        'ConnectionStrings__Ingestion=Data Source=data/ingestion.db',
+        "ConnectionStrings__Ingestion=$ingestionConnectionString",
         'Ingestion__UploadPath=data/uploads',
         'Ingestion__PullMissing=false'
     ) `
@@ -787,10 +920,6 @@ Set-ContainerAppVolume -AppName $ingestionName -ContainerName 'ingestion' -Volum
     -EnvironmentStorageName $ingestionStorageName -MountPath '/app/data'
 Set-ContainerAppWideOpen -AppName $ingestionName
 
-$apiFqdn = Invoke-Az -Arguments @(
-    'containerapp', 'show', '--name', $apiName, '--resource-group', $ResourceGroup,
-    '--query', 'properties.configuration.ingress.fqdn', '--output', 'tsv', '--only-show-errors'
-)
 $ingestionFqdn = Invoke-Az -Arguments @(
     'containerapp', 'show', '--name', $ingestionName, '--resource-group', $ResourceGroup,
     '--query', 'properties.configuration.ingress.fqdn', '--output', 'tsv', '--only-show-errors'
@@ -800,11 +929,13 @@ Write-Host ''
 Write-Host '!!! DISPOSABLE DEMO - ANONYMOUS PUBLIC ACCESS - SECRETS EXPOSED BELOW !!!' -ForegroundColor Red
 Write-Host 'Do not reuse this deployment for real data. Rotate every credential printed here after use.' -ForegroundColor Red
 Write-Host ''
-Write-Host 'Azure infrastructure is ready. Application artifacts have not been deployed.' -ForegroundColor Green
+Write-Host 'Azure infrastructure is ready. The web image is deployed; API and ingestion images have not been deployed.' -ForegroundColor Green
 Write-Host "Resource group:       $ResourceGroup"
 Write-Host "Registry name:        $acrName"
 Write-Host "Registry server:      $acrLoginServer"
-Write-Host "Frontend URL:         $frontendUrl"
+Write-Host "Frontend URL:         $webUrl"
+Write-Host "Static website URL:   $frontendUrl (optional manual publication of web/dist)"
+Write-Host "Web image:            $webImage"
 Write-Host "API URL:              http://$apiFqdn"
 Write-Host "Ingestion URL:        http://$ingestionFqdn"
 Write-Host "Ollama URL:           $ollamaUrl"
@@ -813,5 +944,5 @@ Write-Host "Storage account:      $storageAccountName"
 Write-Host "Storage account key:  $storageKey"
 Write-Host "Log Analytics key:    $workspaceKey"
 Write-Host ''
-Write-Host 'Next: follow infra/README.md to build the two images, pull the Ollama models, and publish web/dist.'
-Write-Host 'Azure control-plane and build operations stay authenticated over HTTPS (az login, ACR Tasks). App and data endpoints above are anonymous over http:// (not guaranteed to work for every path).'
+Write-Host 'Next: follow infra/README.md to build and deploy the API and ingestion images and pull the Ollama models. The web container is already deployed.'
+Write-Host 'Azure control-plane and build operations stay authenticated over HTTPS (az login, ACR Tasks). The web frontend uses HTTPS; HTTP remains permitted for public demo endpoints, and App and data endpoints above are anonymous over http:// (not guaranteed to work for every path).'

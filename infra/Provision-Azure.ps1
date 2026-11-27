@@ -15,7 +15,7 @@ param(
     [Parameter(Mandatory)]
     [string] $ResourceGroup,
 
-    [string] $Location = 'norwayeast',
+    [string] $Location = 'swedencentral',
 
     [string] $CpuWorkloadProfileType = 'D8',
 

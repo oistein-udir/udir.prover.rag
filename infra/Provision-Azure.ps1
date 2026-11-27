@@ -268,11 +268,19 @@ function Set-ContainerAppWideOpen {
 
     # Clear any client-certificate requirement on ingress (ARM property; no first-class CLI flag).
     $containerAppUrl = "https://management.azure.com/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.App/containerApps/${AppName}?api-version=2024-03-01"
-    [void](Invoke-Az -Arguments @(
-        'rest', '--method', 'patch', '--url', $containerAppUrl,
-        '--body', '{"properties":{"configuration":{"ingress":{"clientCertificateMode":"ignore"}}}}',
-        '--output', 'none', '--only-show-errors'
-    ))
+    $bodyFile = Join-Path ([IO.Path]::GetTempPath()) "udir-containerapp-clientcert-$([Guid]::NewGuid()).json"
+    try {
+        [IO.File]::WriteAllText($bodyFile, '{"properties":{"configuration":{"ingress":{"clientCertificateMode":"ignore"}}}}', [Text.UTF8Encoding]::new($false))
+        [void](Invoke-Az -Arguments @(
+            'rest', '--method', 'patch', '--url', $containerAppUrl,
+            '--body', "@$bodyFile",
+            '--headers', 'Content-Type=application/json',
+            '--output', 'none', '--only-show-errors'
+        ))
+    }
+    finally {
+        Remove-Item -Path $bodyFile -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Remove-ContainerAppAcrPullConfig {
@@ -283,9 +291,10 @@ function Remove-ContainerAppAcrPullConfig {
     $registries = @(Invoke-Az -Arguments @(
         'containerapp', 'registry', 'list', '--name', $AppName, '--resource-group', $ResourceGroup,
         '--output', 'json', '--only-show-errors'
-    ) | ConvertFrom-Json | Where-Object { $_.server -eq $acrLoginServer })
+    ) | ConvertFrom-Json | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['server'] -and $_.PSObject.Properties['server'].Value -eq $acrLoginServer })
 
-    $registryIdentity = if ($registries.Count -gt 0) { [string]$registries[0].identity } else { '' }
+    $registryIdentityProperty = if ($registries.Count -gt 0) { $registries[0].PSObject.Properties['identity'] } else { $null }
+    $registryIdentity = if ($registryIdentityProperty -and $null -ne $registryIdentityProperty.Value) { [string]$registryIdentityProperty.Value } else { '' }
 
     $identityJson = Invoke-Az -Arguments @(
         'containerapp', 'show', '--name', $AppName, '--resource-group', $ResourceGroup,
